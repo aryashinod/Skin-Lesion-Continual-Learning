@@ -4,13 +4,13 @@ This project implements a Class Incremental Continual Learning (CICL) system for
 
 ## Overview
 
-The project applies CICL strategies (replay, regularization, and knowledge distillation) to enable the model to learn new skin lesion classes without forgetting previously learned classes. It uses the HAM10000 and ISIC 2019 datasets.
+The project applies CICL strategies (replay, regularization, and knowledge distillation) to enable the model to learn new skin lesion classes without forgetting previously learned classes. It uses the HAM10000 and ISIC 2019 datasets, combined across 8 lesion classes and trained across 4 incremental tasks, achieving up to **86.6% task accuracy**.
 
 ## Features
 
 - **Class Incremental Learning**: Model learns new classes incrementally without retraining on all data
 - **Multiple CICL Strategies**:
-  - **Replay/Exemplar Memory**: Stores representative samples from previous tasks
+  - **Replay/Exemplar Memory**: Stores representative samples from previous tasks (herding-based selection)
   - **Elastic Weight Consolidation (EWC)**: Regularization to prevent catastrophic forgetting
   - **Knowledge Distillation**: Transfers knowledge from previous model to current model
 - **Data Preprocessing**: Label unification, data cleaning, augmentation, and normalization
@@ -23,10 +23,23 @@ The project applies CICL strategies (replay, regularization, and knowledge disti
 ├── config.py                 # Configuration file
 ├── data_preprocessing.py     # Data loading and preprocessing
 ├── train.py                  # Training script
-├── evaluate.py               # Evaluation script
+├── evaluate.py                # Evaluation script
+├── demo.py
+├── device_utils.py
+├── fix_dependencies.py
+├── test_data_loading.py
+├── CUDA_SETUP.md
 ├── models/
 │   ├── __init__.py
-│   └── cicl_model.py        # CICL model implementation
+│   └── cicl_model.py         # CICL model implementation
+├── docs/
+│   └── project_report.pdf
+├── results/
+│   ├── evaluation_results0.json
+│   ├── evaluation_results1.json
+│   ├── evaluation_results2.json
+│   ├── evaluation_results3.json
+│   └── training_history_*.json
 ├── requirements.txt          # Python dependencies
 └── README.md                 # This file
 ```
@@ -192,22 +205,24 @@ You can manually adjust `BATCH_SIZE` in `config.py` if needed.
 
 ## Results
 
-The model is evaluated using:
+The model was trained across 4 incremental tasks, achieving up to **86.6% task accuracy**.
+
+Evaluated using:
 - **Overall Accuracy**: Accuracy across all classes
 - **Per-Class Metrics**: Precision, recall, F1 score for each class
 - **Forgetting Measure**: Difference between peak and final accuracy on previous tasks
 
-Results are saved in the `results/` directory as JSON files and visualization plots.
+Results are saved in the `results/` directory as JSON files (`evaluation_results0-3.json`, `training_history_*.json`).
 
 ## Citation
 
-If you use this code, please cite:
+If you use this code, please cite the underlying techniques this project builds on:
 
 ```
-Li, Zhizhong and Derek Hoiem. "Learning without Forgetting". 
+Li, Zhizhong and Derek Hoiem. "Learning without Forgetting".
 In: European Conference on Computer Vision (ECCV). Springer, 2016.
 
-Kirkpatrick, James et al. "Overcoming catastrophic forgetting in neural networks". 
+Kirkpatrick, James et al. "Overcoming catastrophic forgetting in neural networks".
 In: Proceedings of the National Academy of Sciences (PNAS) 114.13 (2017).
 ```
 
@@ -218,4 +233,3 @@ This project is for research purposes.
 ## Contact
 
 For questions or issues, please open an issue in the repository.
-
