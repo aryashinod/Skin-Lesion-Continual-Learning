@@ -1,90 +1,78 @@
 """
-Configuration file for Class Incremental Continual Learning for Skin Lesion Classification
+Settings for class-incremental continual learning on skin lesion images.
 
-NOTE: This code REQUIRES CUDA/GPU support. It will not run on CPU.
-Make sure you have:
-1. A CUDA-capable GPU (NVIDIA)
-2. CUDA toolkit installed
-3. PyTorch with CUDA support installed
-   Install with: pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118
+Paths can be set with environment variables, so the same code runs on
+Kaggle and on a local machine. Training options can also be changed from
+the command line in train.py.
 """
 
 import os
 
-# Dataset paths
-DATA_DIR = "__your dataset directory__"
-HAM10000_DIR = "__your dataset directory__"  # HAM10000 dataset directory
-ISIC2019_DIR = "__your dataset directory__"  # ISIC 2019 dataset directory
-PROCESSED_DATA_DIR = os.path.join(DATA_DIR, "processed")
+# Where the raw datasets are (Kaggle input paths by default)
+HAM10000_DIR = os.environ.get("HAM10000_DIR", "/kaggle/input/skin-cancer-mnist-ham10000")
+ISIC2019_DIR = os.environ.get(
+    "ISIC2019_DIR", "/kaggle/input/isic-2019-skin-lesion-images-for-classification"
+)
 
-# Device configuration
-FORCE_CUDA = True  # Set to False to allow CPU fallback
-CUDA_DEVICE_ID = None  # None for auto-selection, or specify device ID (0, 1, etc.)
-USE_MIXED_PRECISION = True  # Use mixed precision training for faster training
+# Resized copies of the images and the fixed train/val/test split
+CACHE_DIR = os.environ.get("CACHE_DIR", "cache")
+SPLIT_FILE = os.path.join(CACHE_DIR, "splits.csv")
 
-# Model configuration
-MODEL_NAME = "densenet201"
-PRETRAINED = True
-NUM_CLASSES = 8  # Combined dataset classes
-INPUT_SIZE = (224, 224)
-BATCH_SIZE = 32  # Adjust based on GPU memory (increase for larger GPUs)
-LEARNING_RATE = 0.001
-EPOCHS_PER_TASK = 50
+RESULTS_DIR = os.environ.get("RESULTS_DIR", "results")
+MODEL_SAVE_DIR = os.environ.get("MODEL_SAVE_DIR", "models/checkpoints")
 
-# CICL Strategy configuration
-USE_REPLAY = True
-USE_REGULARIZATION = True
-USE_KNOWLEDGE_DISTILLATION = True
-EXEMPLAR_MEMORY_SIZE = 200  # Number of exemplars per class to store
-REPLAY_RATIO = 0.3  # Ratio of replay samples in each batch
+# Classes. HAM10000 has no SCC; ISIC 2019 calls actinic keratosis "AK".
+CLASSES = ["AKIEC", "BCC", "BKL", "DF", "MEL", "NV", "SCC", "VASC"]
+NUM_CLASSES = len(CLASSES)
+CLASS_TO_IDX = {c: i for i, c in enumerate(CLASSES)}
 
-# Regularization parameters
-LAMBDA_EWC = 0.4  # Elastic Weight Consolidation weight
-LAMBDA_KD = 0.5  # Knowledge Distillation weight
-TEMPERATURE = 4.0  # Temperature for knowledge distillation
-
-# Data augmentation
-AUGMENTATION_PROB = 0.5
-USE_MIXUP = True
-MIXUP_ALPHA = 0.2
-
-# Evaluation
-EVAL_METRICS = ['accuracy', 'precision', 'recall', 'f1_score', 'forgetting']
-
-# Output paths
-MODEL_SAVE_DIR = "models"
-RESULTS_DIR = "results"
-LOG_DIR = "logs"
-
-# Create directories
-for dir_path in [DATA_DIR, PROCESSED_DATA_DIR, MODEL_SAVE_DIR, RESULTS_DIR, LOG_DIR]:
-    os.makedirs(dir_path, exist_ok=True)
-
-# Class mapping for label unification
-CLASS_MAPPING = {
-    'HAM10000': {
-        'akiec': 'AKIEC',
-        'bcc': 'BCC',
-        'bkl': 'BKL',
-        'df': 'DF',
-        'mel': 'MEL',
-        'nv': 'NV',
-        'vasc': 'VASC'
-    },
-    'ISIC2019': {
-        'AK': 'AKIEC',
-        'BCC': 'BCC',
-        'BKL': 'BKL',
-        'DF': 'DF',
-        'MEL': 'MEL',
-        'NV': 'NV',
-        'SCC': 'SCC',
-        'VASC': 'VASC'
-    }
+HAM_TO_CLASS = {
+    "akiec": "AKIEC", "bcc": "BCC", "bkl": "BKL", "df": "DF",
+    "mel": "MEL", "nv": "NV", "vasc": "VASC",
+}
+ISIC_FOLDER_TO_CLASS = {
+    "AK": "AKIEC", "BCC": "BCC", "BKL": "BKL", "DF": "DF",
+    "MEL": "MEL", "NV": "NV", "SCC": "SCC", "VASC": "VASC",
 }
 
-# Unified class list
-UNIFIED_CLASSES = ['AKIEC', 'BCC', 'BKL', 'DF', 'MEL', 'NV', 'SCC', 'VASC']
-CLASS_TO_IDX = {cls: idx for idx, cls in enumerate(UNIFIED_CLASSES)}
-IDX_TO_CLASS = {idx: cls for cls, idx in CLASS_TO_IDX.items()}
+# Tasks: classes are added two at a time, in this order
+NUM_TASKS = 4
+CLASS_ORDER = [0, 1, 2, 3, 4, 5, 6, 7]
 
+# Split (done per class, keeping all images of one lesion on the same side)
+TEST_FRACTION = 0.2
+VAL_FRACTION = 0.1
+SPLIT_SEED = 42
+
+# Images
+CACHE_SIZE = 256      # shorter side of the cached copy
+INPUT_SIZE = 224
+MEAN = [0.485, 0.456, 0.406]
+STD = [0.229, 0.224, 0.225]
+
+# Training
+BATCH_SIZE = 32
+NUM_WORKERS = int(os.environ.get("NUM_WORKERS", 4))
+EPOCHS_PER_TASK = 10
+LR_HEAD = 1e-3
+LR_BACKBONE = 1e-3
+WEIGHT_DECAY = 1e-4
+SEED = 0
+
+# Replay: one fixed memory budget shared by all classes seen so far
+MEMORY_SIZE = 2000
+HERDING_POOL = 3000   # most images per class looked at when picking exemplars
+
+# EWC
+EWC_LAMBDA = 1000.0
+FISHER_SAMPLES = 500  # images used to estimate how important each weight is
+
+# Knowledge distillation (on the old classes only)
+KD_LAMBDA = 1.0
+KD_TEMPERATURE = 2.0
+
+
+def task_classes(task_id, class_order=CLASS_ORDER, num_tasks=NUM_TASKS):
+    """Class indices that are new in a given task."""
+    per_task = len(class_order) // num_tasks
+    return class_order[task_id * per_task:(task_id + 1) * per_task]

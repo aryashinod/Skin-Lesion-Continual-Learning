@@ -1,303 +1,270 @@
 """
-Data preprocessing for HAM10000 and ISIC 2019 datasets
-Includes label unification, data cleaning, resizing, normalization, and augmentation
+Data preparation for HAM10000 + ISIC 2019.
+
+ISIC 2019's training set already contains every HAM10000 image (same
+ISIC_xxxxxxx file names). Joining the two lists naively counts those
+images twice, so here they are merged on the image id. HAM10000 is still
+useful because its metadata gives a lesion id for each image, and several
+images can show the same lesion. All images of one lesion are kept on the
+same side of the train/val/test split, so the model is never tested on a
+lesion it has already seen in training.
+
+Run this once before training:
+    python data_preprocessing.py
+It writes cache/splits.csv and resized copies of the images to cache/images.
 """
 
 import os
-import pandas as pd
+import glob
+import argparse
+from multiprocessing import Pool
+
 import numpy as np
+import pandas as pd
 from PIL import Image
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset
 from torchvision import transforms
-import albumentations as A
-from albumentations.pytorch import ToTensorV2
-from sklearn.model_selection import train_test_split
-from collections import Counter
+
 import config
 
 
-class SkinLesionDataset(Dataset):
-    """Dataset class for skin lesion images"""
-    
-    def __init__(self, image_paths, labels, transform=None, is_training=True):
-        self.image_paths = image_paths
-        self.labels = labels
-        self.transform = transform
-        self.is_training = is_training
-        
-    def __len__(self):
-        return len(self.image_paths)
-    
-    def __getitem__(self, idx):
-        image_path = self.image_paths[idx]
-        label = self.labels[idx]
-        
-        # Load image
-        try:
-            image = Image.open(image_path).convert('RGB')
-            image = np.array(image)
-        except Exception as e:
-            print(f"Error loading image {image_path}: {e}")
-            # Return a black image as fallback
-            image = np.zeros((224, 224, 3), dtype=np.uint8)
-        
-        # Apply transforms
-        if self.transform:
-            if isinstance(self.transform, A.Compose):
-                transformed = self.transform(image=image)
-                image = transformed['image']
-            else:
-                image = self.transform(image)
-        
-        return image, label
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 
 
-class DataPreprocessor:
-    """Handles data preprocessing for skin lesion datasets"""
-    
-    def __init__(self):
-        self.class_to_idx = config.CLASS_TO_IDX
-        self.idx_to_class = config.IDX_TO_CLASS
-        
-    def get_augmentation_transforms(self, is_training=True):
-        """Get data augmentation transforms"""
-        if is_training:
-            transform = A.Compose([
-                A.Resize(config.INPUT_SIZE[0], config.INPUT_SIZE[1]),
-                A.HorizontalFlip(p=config.AUGMENTATION_PROB),
-                A.VerticalFlip(p=config.AUGMENTATION_PROB),
-                A.RandomRotate90(p=config.AUGMENTATION_PROB),
-                A.ShiftScaleRotate(
-                    shift_limit=0.1,
-                    scale_limit=0.1,
-                    rotate_limit=15,
-                    p=config.AUGMENTATION_PROB
-                ),
-                A.RandomBrightnessContrast(
-                    brightness_limit=0.2,
-                    contrast_limit=0.2,
-                    p=config.AUGMENTATION_PROB
-                ),
-                A.GaussNoise(var_limit=(10.0, 50.0), p=0.3),
-                A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-                ToTensorV2()
-            ])
-        else:
-            transform = A.Compose([
-                A.Resize(config.INPUT_SIZE[0], config.INPUT_SIZE[1]),
-                A.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-                ToTensorV2()
-            ])
-        return transform
-    
-    def load_ham10000(self, data_dir):
-        """Load HAM10000 dataset"""
-        image_paths = []
-        labels = []
-        
-        # Look for metadata file
-        metadata_path = os.path.join(data_dir, "HAM10000_metadata.csv")
-        if os.path.exists(metadata_path):
-            df = pd.read_csv(metadata_path)
-            
-            # Images are in two directories: part_1 and part_2
-            image_dir_part1 = os.path.join(data_dir, "HAM10000_images_part_1")
-            image_dir_part2 = os.path.join(data_dir, "HAM10000_images_part_2")
-            
-            for _, row in df.iterrows():
-                image_id = row['image_id']
-                dx = row['dx'].lower()
-                
-                # Map to unified class
-                if dx in config.CLASS_MAPPING['HAM10000']:
-                    unified_class = config.CLASS_MAPPING['HAM10000'][dx]
-                    
-                    # Try part_1 first, then part_2
-                    image_path = os.path.join(image_dir_part1, f"{image_id}.jpg")
-                    if not os.path.exists(image_path):
-                        image_path = os.path.join(image_dir_part2, f"{image_id}.jpg")
-                    
-                    if os.path.exists(image_path):
-                        image_paths.append(image_path)
-                        labels.append(self.class_to_idx[unified_class])
-        else:
-            # If no metadata, try to load from directory structure
-            image_dir_part1 = os.path.join(data_dir, "HAM10000_images_part_1")
-            image_dir_part2 = os.path.join(data_dir, "HAM10000_images_part_2")
-            
-            # Load from part_1
-            if os.path.exists(image_dir_part1):
-                for img_file in os.listdir(image_dir_part1):
-                    if img_file.lower().endswith(('.jpg', '.jpeg', '.png')):
-                        # Try to infer class from filename or use default
-                        # Since we don't have class info without metadata, skip this path
-                        pass
-            
-            # Load from part_2
-            if os.path.exists(image_dir_part2):
-                for img_file in os.listdir(image_dir_part2):
-                    if img_file.lower().endswith(('.jpg', '.jpeg', '.png')):
-                        # Try to infer class from filename or use default
-                        # Since we don't have class info without metadata, skip this path
-                        pass
-        
-        return image_paths, labels
-    
-    def load_isic2019(self, data_dir):
-        """Load ISIC 2019 dataset"""
-        image_paths = []
-        labels = []
-        
-        # Load directly from class folders (AK, BCC, BKL, DF, MEL, NV, SCC, VASC)
-        # This is more efficient than using the CSV file
-        class_folders = {
-            'AK': 'AKIEC',  # Actinic keratoses -> AKIEC
-            'BCC': 'BCC',
-            'BKL': 'BKL',
-            'DF': 'DF',
-            'MEL': 'MEL',
-            'NV': 'NV',
-            'SCC': 'SCC',
-            'VASC': 'VASC'
-        }
-        
-        for folder_name, unified_class in class_folders.items():
-            class_dir = os.path.join(data_dir, folder_name)
-            if os.path.exists(class_dir) and os.path.isdir(class_dir):
-                if unified_class in self.class_to_idx:
-                    class_idx = self.class_to_idx[unified_class]
-                    for img_file in os.listdir(class_dir):
-                        if img_file.lower().endswith(('.jpg', '.jpeg', '.png')):
-                            image_path = os.path.join(class_dir, img_file)
-                            image_paths.append(image_path)
-                            labels.append(class_idx)
-        
-        # Also try loading from CSV if class folders don't have all images
-        metadata_path = os.path.join(data_dir, "ISIC_2019_Training_GroundTruth.csv")
-        if os.path.exists(metadata_path) and len(image_paths) == 0:
-            df = pd.read_csv(metadata_path)
-            image_dir = os.path.join(data_dir, "ISIC_2019_Training_Input")
-            
-            # If Training_Input doesn't exist, try loading from class folders using CSV mapping
-            if not os.path.exists(image_dir):
-                # Use CSV to map images to classes, but load from class folders
-                for _, row in df.iterrows():
-                    image_id = row['image']
-                    # Find the class (one-hot encoded)
-                    for class_name in config.UNIFIED_CLASSES:
-                        if class_name in row and row[class_name] == 1.0:
-                            # Try to find in class folders
-                            folder_name = class_name
-                            if class_name == 'AKIEC':
-                                folder_name = 'AK'
-                            
-                            class_dir = os.path.join(data_dir, folder_name)
-                            image_path = os.path.join(class_dir, f"{image_id}.jpg")
-                            if not os.path.exists(image_path):
-                                image_path = os.path.join(class_dir, f"{image_id}.png")
-                            
-                            if os.path.exists(image_path):
-                                image_paths.append(image_path)
-                                labels.append(self.class_to_idx[class_name])
-                            break
-        
-        return image_paths, labels
-    
-    def combine_datasets(self):
-        """Combine HAM10000 and ISIC 2019 datasets"""
-        print("Loading HAM10000 dataset...")
-        ham_paths, ham_labels = self.load_ham10000(config.HAM10000_DIR)
-        print(f"Loaded {len(ham_paths)} images from HAM10000")
-        
-        print("Loading ISIC 2019 dataset...")
-        isic_paths, isic_labels = self.load_isic2019(config.ISIC2019_DIR)
-        print(f"Loaded {len(isic_paths)} images from ISIC 2019")
-        
-        # Combine
-        all_paths = ham_paths + isic_paths
-        all_labels = ham_labels + isic_labels
-        
-        print(f"Total combined images: {len(all_paths)}")
-        
-        # Print class distribution
-        label_counts = Counter(all_labels)
-        print("\nClass distribution:")
-        for idx, count in sorted(label_counts.items()):
-            print(f"  {config.IDX_TO_CLASS[idx]}: {count}")
-        
-        return all_paths, all_labels
-    
-    def split_incremental_tasks(self, image_paths, labels, num_tasks=4):
-        """Split data into incremental tasks for class-incremental learning"""
-        # Group by class
-        class_data = {cls_idx: [] for cls_idx in range(len(config.UNIFIED_CLASSES))}
-        for path, label in zip(image_paths, labels):
-            class_data[label].append((path, label))
-        
-        # Split classes into tasks
-        classes_per_task = len(config.UNIFIED_CLASSES) // num_tasks
-        tasks = []
-        
-        for task_id in range(num_tasks):
-            task_classes = list(range(
-                task_id * classes_per_task,
-                min((task_id + 1) * classes_per_task, len(config.UNIFIED_CLASSES))
-            ))
-            
-            task_data = []
-            for cls_idx in task_classes:
-                task_data.extend(class_data[cls_idx])
-            
-            if task_data:
-                task_paths, task_labels = zip(*task_data)
-                tasks.append({
-                    'task_id': task_id,
-                    'classes': task_classes,
-                    'paths': list(task_paths),
-                    'labels': list(task_labels)
+def image_id_from_path(path):
+    stem = os.path.splitext(os.path.basename(path))[0]
+    return stem.replace("_downsampled", "")
+
+
+def find_images(root):
+    """Map image id -> path for every image file under root."""
+    found = {}
+    for dirpath, _, files in os.walk(root):
+        for name in files:
+            if name.lower().endswith(IMAGE_EXTENSIONS):
+                found.setdefault(image_id_from_path(name), os.path.join(dirpath, name))
+    return found
+
+
+def load_ham10000(data_dir):
+    """HAM10000 rows: image_id, label, lesion_id, path."""
+    csvs = glob.glob(os.path.join(data_dir, "**", "HAM10000_metadata.csv"), recursive=True)
+    if not csvs:
+        print(f"HAM10000 metadata not found under {data_dir}")
+        return pd.DataFrame(columns=["image_id", "label", "lesion_id", "path"])
+
+    meta = pd.read_csv(csvs[0])
+    images = find_images(data_dir)
+    rows = []
+    for _, r in meta.iterrows():
+        cls = config.HAM_TO_CLASS.get(str(r["dx"]).lower())
+        path = images.get(r["image_id"])
+        if cls is None or path is None:
+            continue
+        rows.append({
+            "image_id": r["image_id"],
+            "label": config.CLASS_TO_IDX[cls],
+            "lesion_id": r["lesion_id"],
+            "path": path,
+        })
+    return pd.DataFrame(rows)
+
+
+def load_isic2019(data_dir):
+    """ISIC 2019 rows from the class folders (AK, BCC, ...)."""
+    rows = []
+    for folder, cls in config.ISIC_FOLDER_TO_CLASS.items():
+        class_dir = os.path.join(data_dir, folder)
+        if not os.path.isdir(class_dir):
+            continue
+        for name in sorted(os.listdir(class_dir)):
+            if name.lower().endswith(IMAGE_EXTENSIONS):
+                rows.append({
+                    "image_id": image_id_from_path(name),
+                    "label": config.CLASS_TO_IDX[cls],
+                    "path": os.path.join(class_dir, name),
                 })
-                print(f"Task {task_id}: {len(task_paths)} images, classes {task_classes}")
-        
-        return tasks
-    
-    def create_data_loaders(self, image_paths, labels, batch_size=config.BATCH_SIZE, 
-                           train_ratio=0.8, shuffle=True):
-        """Create train and validation data loaders"""
-        # Split data
-        train_paths, val_paths, train_labels, val_labels = train_test_split(
-            image_paths, labels, test_size=1-train_ratio, 
-            stratify=labels, random_state=42, shuffle=shuffle
-        )
-        
-        # Create datasets
-        train_transform = self.get_augmentation_transforms(is_training=True)
-        val_transform = self.get_augmentation_transforms(is_training=False)
-        
-        train_dataset = SkinLesionDataset(train_paths, train_labels, train_transform, is_training=True)
-        val_dataset = SkinLesionDataset(val_paths, val_labels, val_transform, is_training=False)
-        
-        # Create data loaders
-        train_loader = DataLoader(
-            train_dataset, batch_size=batch_size, shuffle=shuffle,
-            num_workers=4, pin_memory=True
-        )
-        val_loader = DataLoader(
-            val_dataset, batch_size=batch_size, shuffle=False,
-            num_workers=4, pin_memory=True
-        )
-        
-        return train_loader, val_loader
+    df = pd.DataFrame(rows, columns=["image_id", "label", "path"])
+
+    # If the official metadata file is there, it has lesion ids for most images
+    df["lesion_id"] = pd.Series([None] * len(df), dtype=object)
+    for csv_path in glob.glob(os.path.join(data_dir, "**", "*.csv"), recursive=True):
+        meta = pd.read_csv(csv_path, nrows=5)
+        if {"image", "lesion_id"}.issubset(meta.columns):
+            meta = pd.read_csv(csv_path)[["image", "lesion_id"]]
+            meta["image"] = meta["image"].map(lambda s: s.replace("_downsampled", ""))
+            lookup = dict(zip(meta["image"], meta["lesion_id"]))
+            df["lesion_id"] = df["image_id"].map(lookup).astype(object)
+            print(f"Lesion ids for ISIC 2019 taken from {csv_path}")
+            break
+    return df
+
+
+def build_index():
+    """Merge both datasets into one table with one row per unique image."""
+    ham = load_ham10000(config.HAM10000_DIR)
+    isic = load_isic2019(config.ISIC2019_DIR)
+    print(f"HAM10000 images: {len(ham)}")
+    print(f"ISIC 2019 images: {len(isic)}")
+
+    ham = ham.drop_duplicates("image_id").set_index("image_id")
+    isic = isic.drop_duplicates("image_id").set_index("image_id")
+    overlap = ham.index.intersection(isic.index)
+    print(f"Images found in both: {len(overlap)}")
+
+    disagree = (ham.loc[overlap, "label"] != isic.loc[overlap, "label"]).sum()
+    if disagree:
+        print(f"WARNING: {disagree} shared images have different labels; keeping the ISIC label")
+
+    # Keep the ISIC copy of shared images, but take the HAM lesion id
+    merged = isic.copy()
+    merged["source"] = "ISIC2019"
+    merged.loc[overlap, "source"] = "both"
+    merged.loc[overlap, "lesion_id"] = ham.loc[overlap, "lesion_id"]
+    ham_only = ham.drop(index=overlap)
+    ham_only["source"] = "HAM10000"
+    merged = pd.concat([merged, ham_only]).reset_index()
+
+    # Images with no known lesion id form their own group
+    merged["group"] = merged["lesion_id"].fillna(merged["image_id"]).astype(str)
+    print(f"Unique images after merging: {len(merged)}")
+    return merged
+
+
+def split_by_lesion(df, test_fraction, val_fraction, seed):
+    """Per class, assign whole lesion groups to test, then val, then train."""
+    rng = np.random.RandomState(seed)
+    df = df.copy()
+    df["split"] = "train"
+    for label in sorted(df["label"].unique()):
+        rows = df[df["label"] == label]
+        sizes = rows.groupby("group").size()
+        groups = sizes.index.to_numpy()
+        rng.shuffle(groups)
+
+        n = len(rows)
+        test_target, val_target = test_fraction * n, val_fraction * n
+        test_count = val_count = 0
+        test_groups, val_groups = [], []
+        for g in groups:
+            if test_count < test_target:
+                test_groups.append(g)
+                test_count += sizes[g]
+            elif val_count < val_target:
+                val_groups.append(g)
+                val_count += sizes[g]
+            else:
+                break
+        in_class = df["label"] == label
+        df.loc[in_class & df["group"].isin(test_groups), "split"] = "test"
+        df.loc[in_class & df["group"].isin(val_groups), "split"] = "val"
+    return df
+
+
+def _resize_one(args):
+    src, dst, size = args
+    if os.path.exists(dst):
+        return
+    try:
+        img = Image.open(src).convert("RGB")
+        scale = size / min(img.size)
+        if scale < 1:
+            img = img.resize((round(img.width * scale), round(img.height * scale)), Image.BILINEAR)
+        img.save(dst, quality=95)
+    except Exception as e:
+        print(f"Could not read {src}: {e}")
+
+
+def build_cache(df, size, workers):
+    """Save smaller copies of every image. Decoding the 1024px ISIC images
+    every epoch is slow, so this is done once."""
+    out_dir = os.path.join(config.CACHE_DIR, "images")
+    os.makedirs(out_dir, exist_ok=True)
+    df = df.copy()
+    df["cached_path"] = [os.path.join(out_dir, f"{i}.jpg") for i in df["image_id"]]
+    jobs = [(s, d, size) for s, d in zip(df["path"], df["cached_path"])]
+    with Pool(workers) as pool:
+        for k, _ in enumerate(pool.imap_unordered(_resize_one, jobs, chunksize=64)):
+            if k % 5000 == 0:
+                print(f"  cached {k}/{len(jobs)}")
+    return df
+
+
+def print_summary(df):
+    print("\nImages per class and split:")
+    table = df.pivot_table(index="label", columns="split", values="image_id", aggfunc="count", fill_value=0)
+    table.index = [config.CLASSES[i] for i in table.index]
+    print(table[["train", "val", "test"]].to_string())
+    print(f"Total: {len(df)}")
+
+
+def load_splits():
+    """Read the saved split table (made by running this file)."""
+    if not os.path.exists(config.SPLIT_FILE):
+        raise FileNotFoundError(f"{config.SPLIT_FILE} not found. Run: python data_preprocessing.py")
+    return pd.read_csv(config.SPLIT_FILE)
+
+
+# ---------------------------------------------------------------- datasets
+
+class SkinLesionDataset(Dataset):
+    def __init__(self, paths, labels, transform):
+        self.paths = list(paths)
+        self.labels = [int(l) for l in labels]
+        self.transform = transform
+
+    def __len__(self):
+        return len(self.paths)
+
+    def __getitem__(self, idx):
+        img = Image.open(self.paths[idx]).convert("RGB")
+        return self.transform(img), self.labels[idx]
+
+
+def get_transforms(train):
+    if train:
+        return transforms.Compose([
+            transforms.RandomResizedCrop(config.INPUT_SIZE, scale=(0.7, 1.0)),
+            transforms.RandomHorizontalFlip(),
+            transforms.RandomVerticalFlip(),
+            transforms.RandomRotation(20),
+            transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.1),
+            transforms.ToTensor(),
+            transforms.Normalize(config.MEAN, config.STD),
+        ])
+    return transforms.Compose([
+        transforms.Resize(config.CACHE_SIZE),
+        transforms.CenterCrop(config.INPUT_SIZE),
+        transforms.ToTensor(),
+        transforms.Normalize(config.MEAN, config.STD),
+    ])
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-cache", action="store_true", help="skip making resized copies")
+    parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2)))
+    args = parser.parse_args()
+
+    os.makedirs(config.CACHE_DIR, exist_ok=True)
+    df = build_index()
+    df = split_by_lesion(df, config.TEST_FRACTION, config.VAL_FRACTION, config.SPLIT_SEED)
+
+    # Sanity check: no lesion group may appear in two splits
+    leaks = df.groupby("group")["split"].nunique()
+    assert (leaks == 1).all(), "a lesion ended up in more than one split"
+
+    if args.no_cache:
+        df["cached_path"] = df["path"]
+    else:
+        print("\nResizing images...")
+        df = build_cache(df, config.CACHE_SIZE, args.workers)
+
+    df.to_csv(config.SPLIT_FILE, index=False)
+    print_summary(df)
+    print(f"\nSaved {config.SPLIT_FILE}")
 
 
 if __name__ == "__main__":
-    # Test data preprocessing
-    preprocessor = DataPreprocessor()
-    image_paths, labels = preprocessor.combine_datasets()
-    
-    if len(image_paths) > 0:
-        tasks = preprocessor.split_incremental_tasks(image_paths, labels, num_tasks=4)
-        print(f"\nCreated {len(tasks)} incremental tasks")
-    else:
-        print("No images found. Please ensure datasets are in the correct directories.")
-
+    main()

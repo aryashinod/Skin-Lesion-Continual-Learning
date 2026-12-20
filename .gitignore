@@ -43,3 +43,9 @@ Thumbs.db
 *.pdf
 mlproject*.pdf
 
+
+# Data and outputs that should not be committed
+cache/
+models/checkpoints/
+*.pth
+logs/

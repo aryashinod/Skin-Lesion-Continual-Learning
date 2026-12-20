@@ -1,282 +1,338 @@
 """
-Training script for Class Incremental Continual Learning
+Class-incremental training on skin lesion images.
+
+Each run trains on the 4 tasks in order (2 new classes per task) and, after
+every task, tests on the test images of every task seen so far. That gives
+an accuracy table acc[i][j] = accuracy on task j after learning task i,
+from which forgetting is computed.
+
+Examples:
+    python train.py --run finetune
+    python train.py --run replay_kd_ewc
+    python train.py --run improved --epochs 10
+    python train.py --run joint
 """
 
-import torch
-import torch.optim as optim
-from torch.optim.lr_scheduler import StepLR
-from torch.cuda.amp import autocast, GradScaler
 import os
 import json
-from datetime import datetime
+import time
+import random
+import argparse
+from collections import Counter
+
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, WeightedRandomSampler
+from sklearn.metrics import balanced_accuracy_score, f1_score, confusion_matrix
+
 import config
-from device_utils import (
-    get_device, clear_cuda_cache, print_cuda_memory_info, 
-    enable_mixed_precision, setup_cuda_environment, get_optimal_batch_size
+from data_preprocessing import load_splits, SkinLesionDataset, get_transforms
+from models.cicl_model import (
+    CICLNet, mask_unseen, ExemplarMemory, OnlineEWC,
+    distillation_loss, frozen_copy, weight_align,
 )
-from data_preprocessing import DataPreprocessor
-from models.cicl_model import DenseNet201CICL, ExemplarMemory, CICLTrainer
 
 
-def train_incremental_task(model, trainer, train_loader, val_loader, task_id, 
-                          device, save_dir=config.MODEL_SAVE_DIR):
-    """Train model on a single incremental task"""
-    print(f"\n{'='*60}")
-    print(f"Training Task {task_id}")
-    print(f"{'='*60}")
-    
-    optimizer = optim.Adam(model.parameters(), lr=config.LEARNING_RATE, weight_decay=1e-4)
-    scheduler = StepLR(optimizer, step_size=15, gamma=0.5)
-    
-    best_val_acc = 0.0
-    best_model_state = None
-    
-    for epoch in range(1, config.EPOCHS_PER_TASK + 1):
-        print(f"\nEpoch {epoch}/{config.EPOCHS_PER_TASK}")
-        
-        # Train
-        train_loss, train_acc = trainer.train_epoch(train_loader, optimizer, epoch, task_id)
-        
-        # Validate
-        val_loss, val_acc = evaluate(model, val_loader, device)
-        
-        scheduler.step()
-        
-        print(f"Train Loss: {train_loss:.4f}, Train Acc: {train_acc:.2f}%")
-        print(f"Val Loss: {val_loss:.4f}, Val Acc: {val_acc:.2f}%")
-        
-        # Save best model
-        if val_acc > best_val_acc:
-            best_val_acc = val_acc
-            best_model_state = model.state_dict().copy()
-    
-    # Load best model
-    if best_model_state:
-        model.load_state_dict(best_model_state)
-    
-    # Save model checkpoint
-    checkpoint_path = os.path.join(save_dir, f"task_{task_id}_checkpoint.pth")
-    torch.save({
-        'task_id': task_id,
-        'model_state_dict': model.state_dict(),
-        'optimizer_state_dict': optimizer.state_dict(),
-        'val_acc': best_val_acc,
-    }, checkpoint_path)
-    print(f"\nSaved checkpoint to {checkpoint_path}")
-    
-    return best_val_acc
+# Each run switches methods on or off. "improved" adds the changes that are
+# meant to reduce forgetting further: a lower learning rate for the pretrained
+# backbone, weight aligning, and class-balanced sampling.
+RUNS = {
+    "finetune":      {},
+    "ewc":           {"ewc": True},
+    "replay":        {"replay": True},
+    "replay_kd":     {"replay": True, "kd": True},
+    "replay_kd_ewc": {"replay": True, "kd": True, "ewc": True},
+    "improved":      {"replay": True, "kd": True, "ewc": True,
+                      "wa": True, "balanced": True, "lr_backbone": 1e-4},
+    "joint":         {"joint": True},
+}
 
 
-def evaluate(model, val_loader, device):
-    """Evaluate model on validation set with CUDA optimization"""
+def get_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--run", required=True, choices=RUNS.keys())
+    p.add_argument("--epochs", type=int, default=config.EPOCHS_PER_TASK)
+    p.add_argument("--lr-backbone", type=float, default=None)
+    p.add_argument("--lr-head", type=float, default=config.LR_HEAD)
+    p.add_argument("--memory", type=int, default=config.MEMORY_SIZE)
+    p.add_argument("--ewc-lambda", type=float, default=config.EWC_LAMBDA)
+    p.add_argument("--kd-lambda", type=float, default=config.KD_LAMBDA)
+    p.add_argument("--seed", type=int, default=config.SEED)
+    p.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
+    p.add_argument("--backbone", default="densenet201")
+    p.add_argument("--no-pretrained", action="store_true")
+    p.add_argument("--max-per-class", type=int, default=None,
+                   help="use at most this many training images per class (quick tests)")
+    p.add_argument("--device", default=None)
+    p.add_argument("--save-checkpoint", action="store_true")
+    p.add_argument("--tag", default="", help="added to the output folder name")
+    args = p.parse_args()
+
+    opts = {"replay": False, "kd": False, "ewc": False, "wa": False,
+            "balanced": False, "joint": False, "lr_backbone": config.LR_BACKBONE}
+    opts.update(RUNS[args.run])
+    if args.lr_backbone is not None:
+        opts["lr_backbone"] = args.lr_backbone
+    return args, opts
+
+
+def set_seed(seed):
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def make_loader(paths, labels, train, batch_size, balanced=False, seed=0):
+    ds = SkinLesionDataset(paths, labels, get_transforms(train))
+    common = dict(batch_size=batch_size, num_workers=config.NUM_WORKERS,
+                  pin_memory=torch.cuda.is_available())
+    if not train:
+        return DataLoader(ds, shuffle=False, **common)
+    g = torch.Generator().manual_seed(seed)
+    if balanced:
+        counts = Counter(ds.labels)
+        weights = [1.0 / counts[l] for l in ds.labels]
+        sampler = WeightedRandomSampler(weights, num_samples=len(ds), replacement=True, generator=g)
+        return DataLoader(ds, sampler=sampler, drop_last=True, **common)
+    return DataLoader(ds, shuffle=True, drop_last=True, generator=g, **common)
+
+
+@torch.no_grad()
+def predict(model, loader, seen, device):
     model.eval()
-    criterion = torch.nn.CrossEntropyLoss()
-    total_loss = 0.0
-    correct = 0
-    total = 0
-    
-    # Use autocast for faster inference
-    from torch.cuda.amp import autocast
-    
-    with torch.no_grad():
-        for data, target in val_loader:
-            # Use non_blocking for faster data transfer
-            data, target = data.to(device, non_blocking=True), target.to(device, non_blocking=True)
-            
-            with autocast():
-                outputs = model(data)
-                loss = criterion(outputs, target)
-            
-            total_loss += loss.item()
-            pred = outputs.argmax(dim=1)
-            correct += pred.eq(target).sum().item()
-            total += target.size(0)
-    
-    avg_loss = total_loss / len(val_loader)
-    accuracy = 100. * correct / total
-    
-    return avg_loss, accuracy
+    preds, labels = [], []
+    for x, y in loader:
+        x = x.to(device, non_blocking=True)
+        with torch.autocast(device.type, enabled=device.type == "cuda"):
+            logits = mask_unseen(model(x), seen)
+        preds.append(logits.argmax(1).cpu())
+        labels.append(y)
+    model.train()
+    return torch.cat(preds).numpy(), torch.cat(labels).numpy()
+
+
+@torch.no_grad()
+def extract_features(model, paths, device, batch_size):
+    loader = make_loader(paths, [0] * len(paths), False, batch_size)
+    model.eval()
+    feats = []
+    for x, _ in loader:
+        with torch.autocast(device.type, enabled=device.type == "cuda"):
+            feats.append(model.features(x.to(device)).float().cpu())
+    model.train()
+    return torch.cat(feats)
+
+
+def accuracy(p, y):
+    return float((p == y).mean() * 100) if len(y) else float("nan")
+
+
+def forgetting(acc):
+    """Average over all but the last task of (best accuracy it ever had -
+    accuracy at the end). Chaudhry et al., 2018."""
+    last = len(acc) - 1
+    if last < 1:
+        return None, []
+    per_task = [max(acc[i][j] for i in range(j, last)) - acc[last][j] for j in range(last)]
+    return float(np.mean(per_task)), per_task
 
 
 def main():
-    """Main training function"""
-    print("Class Incremental Continual Learning for Skin Lesion Classification")
-    print("="*70)
-    
-    # Device setup - Force CUDA usage
-    print("\n" + "="*70)
-    print("Device Configuration")
-    print("="*70)
-    setup_cuda_environment()
-    device = get_device(force_cuda=True)  # Force CUDA, raise error if not available
-    print_cuda_memory_info()
-    
-    # Adjust batch size based on GPU memory
-    optimal_batch_size = get_optimal_batch_size(config.BATCH_SIZE, device)
-    if optimal_batch_size != config.BATCH_SIZE:
-        print(f"⚠ Adjusted batch size from {config.BATCH_SIZE} to {optimal_batch_size} based on GPU memory")
-        config.BATCH_SIZE = optimal_batch_size
-    
-    # Enable mixed precision if available
-    use_amp = enable_mixed_precision()
-    scaler = GradScaler() if use_amp else None
-    if use_amp:
-        print("✓ Mixed precision training enabled (faster training, lower memory)")
-    
-    # Data preprocessing
-    print("\nPreprocessing data...")
-    preprocessor = DataPreprocessor()
-    image_paths, labels = preprocessor.combine_datasets()
-    
-    if len(image_paths) == 0:
-        print("ERROR: No images found. Please ensure datasets are in:")
-        print(f"  - {config.HAM10000_DIR}")
-        print(f"  - {config.ISIC2019_DIR}")
-        return
-    
-    # Split into incremental tasks
-    num_tasks = 4
-    tasks = preprocessor.split_incremental_tasks(image_paths, labels, num_tasks=num_tasks)
-    
-    # Initialize model
-    model = DenseNet201CICL(num_classes=config.NUM_CLASSES, pretrained=config.PRETRAINED)
-    model = model.to(device)
-    
-    # Initialize exemplar memory
-    exemplar_memory = ExemplarMemory(memory_size=config.EXEMPLAR_MEMORY_SIZE)
-    
-    # Initialize trainer with mixed precision support
-    trainer = CICLTrainer(model, device, exemplar_memory, use_amp=use_amp, scaler=scaler)
-    
-    # Training history
-    training_history = {
-        'task_accuracies': [],
-        'final_accuracies': [],
-        'forgetting_measures': []
+    args, opts = get_args()
+    set_seed(args.seed)
+    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    torch.backends.cudnn.benchmark = device.type == "cuda"
+    use_amp = device.type == "cuda"
+
+    run_name = args.run + (f"_{args.tag}" if args.tag else "") + f"_seed{args.seed}"
+    out_dir = os.path.join(config.RESULTS_DIR, run_name)
+    os.makedirs(out_dir, exist_ok=True)
+    print(f"Run: {run_name}  device: {device}  options: {opts}")
+
+    # ---------------------------------------------------------------- data
+    df = load_splits()
+    if args.max_per_class:
+        train_part = (df[df.split == "train"].groupby("label", group_keys=False)
+                      .apply(lambda g: g.sample(min(len(g), args.max_per_class), random_state=args.seed)))
+        df = pd.concat([train_part, df[df.split != "train"]])
+
+    tasks = [config.task_classes(t) for t in range(config.NUM_TASKS)]
+    train_tasks = [sum(tasks, [])] if opts["joint"] else tasks
+
+    def rows(split, classes):
+        sub = df[(df.split == split) & (df.label.isin(classes))]
+        return sub["cached_path"].tolist(), sub["label"].tolist()
+
+    test_loaders = [make_loader(*rows("test", c), False, args.batch_size) for c in tasks]
+
+    # --------------------------------------------------------------- model
+    model = CICLNet(config.NUM_CLASSES, args.backbone, pretrained=not args.no_pretrained).to(device)
+    memory = ExemplarMemory(args.memory) if opts["replay"] else None
+    ewc = OnlineEWC() if opts["ewc"] else None
+    old_model = None
+
+    history = {
+        "run": run_name,
+        "options": opts,
+        "args": vars(args),
+        "tasks": tasks,
+        "trained_as": train_tasks,
+        "counts": {s: {config.CLASSES[k]: int(v) for k, v in
+                       df[df.split == s].label.value_counts().sort_index().items()}
+                   for s in ["train", "val", "test"]},
+        "epochs": [],
+        "after_task": [],
+        "test_acc_matrix": [],
     }
-    
-    previous_task_accuracies = {}
-    
-    # Train on each task incrementally
-    for task_idx, task in enumerate(tasks):
-        print(f"\n{'='*70}")
-        print(f"TASK {task_idx + 1}/{len(tasks)}")
-        print(f"Classes: {[config.IDX_TO_CLASS[c] for c in task['classes']]}")
-        print(f"{'='*70}")
-        
-        # Create data loaders for this task
-        train_loader, val_loader = preprocessor.create_data_loaders(
-            task['paths'], task['labels'], 
-            batch_size=config.BATCH_SIZE
-        )
-        
-        # Compute Fisher Information Matrix for EWC (on previous task data)
-        if task_idx > 0 and config.USE_REGULARIZATION:
-            print("Computing Fisher Information Matrix for EWC...")
-            # Use exemplar memory as proxy for previous task data
-            exemplar_data, exemplar_labels = exemplar_memory.get_all_exemplars()
-            if exemplar_data is not None:
-                from torch.utils.data import TensorDataset, DataLoader
-                exemplar_dataset = TensorDataset(exemplar_data, exemplar_labels)
-                exemplar_loader = DataLoader(exemplar_dataset, batch_size=config.BATCH_SIZE, shuffle=True)
-                model.compute_fisher(exemplar_loader, device)
-        
-        # Set previous model for knowledge distillation
-        if task_idx > 0 and config.USE_KNOWLEDGE_DISTILLATION:
-            model.set_previous_model(model)
-        
-        # Train on current task
-        task_acc = train_incremental_task(
-            model, trainer, train_loader, val_loader, 
-            task_idx, device
-        )
-        training_history['task_accuracies'].append(task_acc)
-        
-        # Clear CUDA cache periodically
-        clear_cuda_cache()
-        
-        # Store exemplars for current task classes
-        if config.USE_REPLAY:
-            print("\nStoring exemplars for replay...")
-            model.eval()
-            for class_idx in task['classes']:
-                # Get samples of this class
-                class_samples = [(path, label) for path, label 
-                                in zip(task['paths'], task['labels']) 
-                                if label == class_idx]
-                
-                if len(class_samples) > 0:
-                    # Sample some images for exemplar storage
-                    import random
-                    sample_size = min(50, len(class_samples))
-                    sampled = random.sample(class_samples, sample_size)
-                    
-                    # Load and preprocess images
-                    from PIL import Image
-                    import numpy as np
-                    transform = preprocessor.get_augmentation_transforms(is_training=False)
-                    
-                    images = []
-                    labels_list = []
-                    for path, label in sampled:
-                        try:
-                            img = Image.open(path).convert('RGB')
-                            img = np.array(img)
-                            transformed = transform(image=img)
-                            images.append(transformed['image'])
-                            labels_list.append(label)
-                        except:
-                            continue
-                    
-                    if len(images) > 0:
-                        images_tensor = torch.stack(images)
-                        labels_tensor = torch.tensor(labels_list, dtype=torch.long)
-                        exemplar_memory.add_exemplars(class_idx, images_tensor, labels_tensor, model, device)
-            
+
+    seen = []
+    for t, new_classes in enumerate(train_tasks):
+        start = time.time()
+        old_classes = list(seen)
+        seen = old_classes + list(new_classes)
+        print(f"\n=== Task {t}: new classes {[config.CLASSES[c] for c in new_classes]} ===")
+
+        paths, labels = rows("train", new_classes)
+        if memory is not None and len(memory):
+            mp, ml = memory.as_lists()
+            paths, labels = paths + mp, labels + ml
+            print(f"Training images: {len(paths) - len(mp)} new + {len(mp)} from memory")
+        else:
+            print(f"Training images: {len(paths)}")
+
+        loader = make_loader(paths, labels, True, args.batch_size, opts["balanced"], args.seed + t)
+        val_loader = make_loader(*rows("val", seen), False, args.batch_size)
+
+        optimizer = torch.optim.Adam(model.param_groups(opts["lr_backbone"], args.lr_head),
+                                     weight_decay=config.WEIGHT_DECAY)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
+        scaler = torch.amp.GradScaler("cuda", enabled=use_amp)
+
+        for epoch in range(1, args.epochs + 1):
             model.train()
-        
-        # Evaluate on all previous tasks
-        if task_idx > 0:
-            print("\nEvaluating on all previous tasks...")
-            all_task_accuracies = {}
-            for prev_task_idx in range(task_idx + 1):
-                prev_task = tasks[prev_task_idx]
-                _, prev_val_loader = preprocessor.create_data_loaders(
-                    prev_task['paths'], prev_task['labels'],
-                    batch_size=config.BATCH_SIZE
-                )
-                _, acc = evaluate(model, prev_val_loader, device)
-                all_task_accuracies[prev_task_idx] = acc
-                print(f"  Task {prev_task_idx} accuracy: {acc:.2f}%")
-            
-            # Compute forgetting measure
-            if task_idx in previous_task_accuracies:
-                forgetting = previous_task_accuracies[task_idx] - all_task_accuracies[task_idx]
-                training_history['forgetting_measures'].append(forgetting)
-                print(f"  Forgetting on task {task_idx}: {forgetting:.2f}%")
-            
-            previous_task_accuracies = all_task_accuracies
-        
-        training_history['final_accuracies'].append(task_acc)
-    
-    # Save training history
-    history_path = os.path.join(config.RESULTS_DIR, f"training_history_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json")
-    with open(history_path, 'w') as f:
-        json.dump(training_history, f, indent=2)
-    print(f"\nTraining history saved to {history_path}")
-    
-    # Final evaluation
-    print("\n" + "="*70)
-    print("FINAL EVALUATION")
-    print("="*70)
-    print(f"Task Accuracies: {training_history['task_accuracies']}")
-    print(f"Average Accuracy: {sum(training_history['task_accuracies'])/len(training_history['task_accuracies']):.2f}%")
-    if training_history['forgetting_measures']:
-        print(f"Average Forgetting: {sum(training_history['forgetting_measures'])/len(training_history['forgetting_measures']):.2f}%")
-    
-    print("\nTraining completed!")
+            sums = Counter()
+            n_batches = 0
+            for x, y in loader:
+                x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
+                optimizer.zero_grad(set_to_none=True)
+                with torch.autocast(device.type, enabled=use_amp):
+                    logits = mask_unseen(model(x), seen)
+                    ce = F.cross_entropy(logits.float(), y)
+                    loss = ce
+                    kd = torch.zeros((), device=device)
+                    if old_model is not None and old_classes:
+                        with torch.no_grad():
+                            old_logits = old_model(x)
+                        kd = distillation_loss(logits, old_logits, old_classes, config.KD_TEMPERATURE)
+                        loss = loss + args.kd_lambda * kd
+                ewc_pen = torch.zeros((), device=device)
+                if ewc is not None and ewc.ready:
+                    ewc_pen = ewc.penalty(model)
+                    loss = loss + args.ewc_lambda * ewc_pen
+
+                scaler.scale(loss).backward()
+                scaler.step(optimizer)
+                scaler.update()
+
+                sums["loss"] += loss.item()
+                sums["ce"] += ce.item()
+                sums["kd"] += kd.item()
+                sums["ewc"] += (args.ewc_lambda * ewc_pen).item()
+                n_batches += 1
+            scheduler.step()
+
+            vp, vy = predict(model, val_loader, seen, device)
+            row = {k: v / max(1, n_batches) for k, v in sums.items()}
+            row.update(task=t, epoch=epoch, val_acc=accuracy(vp, vy),
+                       val_balanced_acc=float(balanced_accuracy_score(vy, vp) * 100),
+                       seconds=round(time.time() - start, 1))
+            history["epochs"].append(row)
+            print(f"task {t} epoch {epoch}/{args.epochs}  loss {row['loss']:.4f} "
+                  f"(ce {row['ce']:.4f}, kd {row['kd']:.4f}, ewc {row['ewc']:.4f})  "
+                  f"val acc {row['val_acc']:.2f}%  balanced {row['val_balanced_acc']:.2f}%")
+
+        info = {"task": t, "seen": [config.CLASSES[c] for c in seen]}
+
+        # Rescale the last layer so new classes are not favoured
+        if opts["wa"] and old_classes:
+            info["wa_gamma"] = weight_align(model.fc, old_classes, list(new_classes))
+            print(f"Weight aligning: new-class weights scaled by {info['wa_gamma']:.3f}")
+
+        # Test on every task seen so far
+        row = []
+        for j, tl in enumerate(test_loaders):
+            if opts["joint"] or j <= t:
+                p, y = predict(model, tl, seen, device)
+                row.append(accuracy(p, y))
+        history["test_acc_matrix"].append(row)
+        print("Test accuracy per task: " + "  ".join(f"T{j} {a:.2f}%" for j, a in enumerate(row)))
+
+        all_p, all_y = predict(model, make_loader(*rows("test", seen), False, args.batch_size), seen, device)
+        info.update(test_acc=accuracy(all_p, all_y),
+                    test_balanced_acc=float(balanced_accuracy_score(all_y, all_p) * 100),
+                    test_macro_f1=float(f1_score(all_y, all_p, labels=seen, average="macro") * 100))
+        print(f"All seen classes: acc {info['test_acc']:.2f}%  balanced {info['test_balanced_acc']:.2f}%  "
+              f"macro F1 {info['test_macro_f1']:.2f}%")
+
+        # Prepare for the next task
+        is_last = t == len(train_tasks) - 1
+        if not is_last:
+            eval_paths, eval_labels = rows("train", new_classes)
+            if memory is not None:
+                m = memory.per_class(len(seen))
+                memory.shrink(m)
+                for c in new_classes:
+                    cp = [p for p, l in zip(eval_paths, eval_labels) if l == c]
+                    if len(cp) > config.HERDING_POOL:
+                        cp = random.Random(args.seed).sample(cp, config.HERDING_POOL)
+                    memory.add_class(c, cp, extract_features(model, cp, device, args.batch_size), m)
+                info["memory_per_class"] = m
+                info["memory_total"] = len(memory)
+            if ewc is not None:
+                ds = SkinLesionDataset(eval_paths, eval_labels, get_transforms(False))
+                ewc.update(model, ds, seen, device, config.FISHER_SAMPLES)
+                info.update(ewc.fisher_stats())
+            if opts["kd"]:
+                old_model = frozen_copy(model)
+
+        info["seconds"] = round(time.time() - start, 1)
+        history["after_task"].append(info)
+        print(f"Task {t} took {info['seconds'] / 60:.1f} min")
+
+    # ------------------------------------------------------------- summary
+    acc = history["test_acc_matrix"]
+    avg_forgetting, per_task_forgetting = (None, []) if opts["joint"] else forgetting(acc)
+    cm = confusion_matrix(all_y, all_p, labels=list(range(config.NUM_CLASSES)))
+    recall = [float(cm[i, i] / cm[i].sum() * 100) if cm[i].sum() else None
+              for i in range(config.NUM_CLASSES)]
+    history["final"] = {
+        "avg_acc": float(np.mean(acc[-1])),
+        "avg_forgetting": avg_forgetting,
+        "forgetting_per_task": per_task_forgetting,
+        "test_acc": history["after_task"][-1]["test_acc"],
+        "test_balanced_acc": history["after_task"][-1]["test_balanced_acc"],
+        "test_macro_f1": history["after_task"][-1]["test_macro_f1"],
+        "recall_per_class": dict(zip(config.CLASSES, recall)),
+        "confusion_matrix": cm.tolist(),
+        "total_minutes": round(sum(i["seconds"] for i in history["after_task"]) / 60, 1),
+    }
+    with open(os.path.join(out_dir, "history.json"), "w") as f:
+        json.dump(history, f, indent=2)
+
+    if args.save_checkpoint:
+        os.makedirs(config.MODEL_SAVE_DIR, exist_ok=True)
+        torch.save({"model_state_dict": model.state_dict(), "run": run_name},
+                   os.path.join(config.MODEL_SAVE_DIR, f"{run_name}.pth"))
+
+    fin = history["final"]
+    print(f"\nFinished {run_name}: average accuracy {fin['avg_acc']:.2f}%, "
+          f"average forgetting {fin['avg_forgetting'] if fin['avg_forgetting'] is None else round(fin['avg_forgetting'], 2)}, "
+          f"balanced accuracy {fin['test_balanced_acc']:.2f}%, total {fin['total_minutes']} min")
+    print(f"Saved {out_dir}/history.json")
 
 
 if __name__ == "__main__":
     main()
-

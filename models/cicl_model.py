@@ -1,304 +1,205 @@
 """
-Class Incremental Continual Learning Model with DenseNet201
-Implements replay, regularization, and knowledge distillation strategies
+Model and the three anti-forgetting methods:
+  - exemplar replay with herding selection (iCaRL-style fixed memory)
+  - EWC (online version: one anchor, Fisher summed over tasks)
+  - knowledge distillation on the old classes (LwF-style)
+plus weight aligning, which rescales the last layer after each task so the
+newest classes do not win every prediction.
 """
+
+import copy
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchvision import models
-import numpy as np
-import copy
-import config
 
 
-class DenseNet201CICL(nn.Module):
-    """DenseNet201 with Class Incremental Continual Learning capabilities"""
-    
-    def __init__(self, num_classes=config.NUM_CLASSES, pretrained=config.PRETRAINED):
-        super(DenseNet201CICL, self).__init__()
-        
-        # Load pretrained DenseNet201
-        self.backbone = models.densenet201(pretrained=pretrained)
-        
-        # Replace classifier
-        num_features = self.backbone.classifier.in_features
-        self.backbone.classifier = nn.Identity()
-        
-        # Custom classifier
-        self.classifier = nn.Sequential(
-            nn.Dropout(0.5),
-            nn.Linear(num_features, 512),
+class CICLNet(nn.Module):
+    def __init__(self, num_classes, backbone="densenet201", pretrained=True):
+        super().__init__()
+        if backbone == "densenet201":
+            weights = models.DenseNet201_Weights.IMAGENET1K_V1 if pretrained else None
+            net = models.densenet201(weights=weights)
+            feat_dim = net.classifier.in_features
+            net.classifier = nn.Identity()
+        elif backbone == "tiny":
+            # very small network, only for quick tests on CPU
+            net = nn.Sequential(
+                nn.Conv2d(3, 16, 3, stride=2, padding=1), nn.BatchNorm2d(16), nn.ReLU(),
+                nn.Conv2d(16, 32, 3, stride=2, padding=1), nn.BatchNorm2d(32), nn.ReLU(),
+                nn.AdaptiveAvgPool2d(1), nn.Flatten(),
+            )
+            feat_dim = 32
+        else:
+            raise ValueError(f"unknown backbone {backbone}")
+
+        self.backbone = net
+        self.head = nn.Sequential(
+            nn.Dropout(0.3),
+            nn.Linear(feat_dim, 512),
             nn.ReLU(inplace=True),
             nn.Dropout(0.3),
-            nn.Linear(512, num_classes)
         )
-        
-        # Store previous model for knowledge distillation
-        self.previous_model = None
-        
-        # Store Fisher Information Matrix for EWC
-        self.fisher = {}
-        self.params = {}
-        
-    def forward(self, x):
-        features = self.backbone(x)
-        output = self.classifier(features)
-        return output
-    
-    def extract_features(self, x):
-        """Extract features before classification"""
+        # no bias, so weight aligning only has to deal with the weights
+        self.fc = nn.Linear(512, num_classes, bias=False)
+
+    def features(self, x):
         return self.backbone(x)
-    
-    def set_previous_model(self, previous_model):
-        """Set previous model for knowledge distillation"""
-        self.previous_model = copy.deepcopy(previous_model)
-        self.previous_model.eval()
-    
-    def compute_fisher(self, dataloader, device):
-        """Compute Fisher Information Matrix for EWC regularization"""
-        self.eval()
-        fisher = {}
-        params = {}
-        
-        for name, param in self.named_parameters():
-            if param.requires_grad:
-                fisher[name] = torch.zeros_like(param.data)
-                params[name] = param.data.clone()
-        
-        criterion = nn.CrossEntropyLoss()
-        
-        for batch_idx, (data, target) in enumerate(dataloader):
-            data, target = data.to(device), target.to(device)
-            self.zero_grad()
-            output = self.forward(data)
-            loss = criterion(output, target)
-            loss.backward()
-            
-            for name, param in self.named_parameters():
-                if param.requires_grad and param.grad is not None:
-                    fisher[name] += param.grad.data ** 2 / len(dataloader)
-        
-        self.fisher = fisher
-        self.params = params
-        self.train()
-    
-    def ewc_loss(self):
-        """Compute Elastic Weight Consolidation regularization loss"""
-        if not self.fisher or not self.params:
-            return torch.tensor(0.0, device=next(self.parameters()).device)
-        
-        loss = 0.0
-        for name, param in self.named_parameters():
-            if name in self.fisher and param.requires_grad:
-                fisher = self.fisher[name]
-                old_param = self.params[name]
-                loss += (fisher * (param - old_param) ** 2).sum()
-        
-        return config.LAMBDA_EWC * loss
-    
+
+    def forward(self, x):
+        return self.fc(self.head(self.backbone(x)))
+
+    def param_groups(self, lr_backbone, lr_head):
+        return [
+            {"params": self.backbone.parameters(), "lr": lr_backbone},
+            {"params": list(self.head.parameters()) + list(self.fc.parameters()), "lr": lr_head},
+        ]
+
+
+def mask_unseen(logits, seen_classes):
+    """Classes the model has not been taught yet cannot be predicted."""
+    mask = torch.ones(logits.shape[1], dtype=torch.bool, device=logits.device)
+    mask[seen_classes] = False
+    return logits.masked_fill(mask, -1e4)
+
+
+# ------------------------------------------------------------------ replay
+
+def herding(features, m):
+    """Pick m samples whose running mean stays closest to the class mean.
+    features: (n, d) tensor. Returns indices in the order they were picked."""
+    feats = F.normalize(features.float(), dim=1)
+    mu = feats.mean(0)
+    picked = []
+    running_sum = torch.zeros_like(mu)
+    available = torch.ones(len(feats), dtype=torch.bool)
+    for k in range(1, min(m, len(feats)) + 1):
+        candidate_means = (running_sum.unsqueeze(0) + feats) / k
+        dist = (candidate_means - mu).norm(dim=1)
+        dist[~available] = float("inf")
+        i = int(dist.argmin())
+        picked.append(i)
+        available[i] = False
+        running_sum += feats[i]
+    return picked
 
 
 class ExemplarMemory:
-    """Manages exemplar memory for replay-based continual learning"""
-    
-    def __init__(self, memory_size=config.EXEMPLAR_MEMORY_SIZE):
-        self.memory_size = memory_size
-        self.exemplars = {}  # {class_idx: [(image, label), ...]}
-        
-    def add_exemplars(self, class_idx, images, labels, model, device):
-        """Add exemplars for a class using herding selection"""
-        if class_idx not in self.exemplars:
-            self.exemplars[class_idx] = []
-        
-        # Get features for all images
+    """Fixed total budget shared by every class seen so far. When new classes
+    arrive, each old class keeps only its first (most representative) items."""
+
+    def __init__(self, budget):
+        self.budget = budget
+        self.items = {}  # class -> list of image paths, best first
+
+    def per_class(self, num_classes):
+        return self.budget // max(1, num_classes)
+
+    def shrink(self, m):
+        for c in self.items:
+            self.items[c] = self.items[c][:m]
+
+    def add_class(self, cls, paths, features, m):
+        order = herding(features, m)
+        self.items[cls] = [paths[i] for i in order]
+
+    def as_lists(self):
+        paths, labels = [], []
+        for c, ps in self.items.items():
+            paths += ps
+            labels += [c] * len(ps)
+        return paths, labels
+
+    def __len__(self):
+        return sum(len(v) for v in self.items.values())
+
+
+# --------------------------------------------------------------------- EWC
+
+class OnlineEWC:
+    """After each task, estimate how much each weight matters (Fisher
+    information, here the average squared gradient per image) and add a
+    penalty for moving important weights away from where they ended up."""
+
+    def __init__(self):
+        self.fisher = None
+        self.anchor = None
+
+    @property
+    def ready(self):
+        return self.fisher is not None
+
+    def update(self, model, dataset, seen_classes, device, num_samples):
         model.eval()
-        with torch.no_grad():
-            features_list = []
-            for img in images:
-                img_tensor = img.unsqueeze(0).to(device)
-                features = model.extract_features(img_tensor)
-                features_list.append(features.cpu())
-        
+        params = {n: p for n, p in model.named_parameters() if p.requires_grad}
+        fisher = {n: torch.zeros_like(p) for n, p in params.items()}
+
+        n = min(num_samples, len(dataset))
+        idx = torch.randperm(len(dataset))[:n].tolist()
+        for i in idx:
+            x, y = dataset[i]
+            x = x.unsqueeze(0).to(device)
+            y = torch.tensor([y], device=device)
+            model.zero_grad()
+            loss = F.cross_entropy(mask_unseen(model(x), seen_classes), y)
+            loss.backward()
+            for name, p in params.items():
+                if p.grad is not None:
+                    fisher[name] += p.grad.detach() ** 2 / n
+        model.zero_grad()
+
+        if self.fisher is None:
+            self.fisher = fisher
+        else:
+            for name in fisher:
+                self.fisher[name] += fisher[name]
+        self.anchor = {n: p.detach().clone() for n, p in params.items()}
         model.train()
-        
-        # Herding selection: select exemplars closest to class mean
-        features_array = torch.cat(features_list, dim=0)
-        class_mean = features_array.mean(dim=0)
-        
-        # Select exemplars
-        selected_indices = []
-        current_mean = torch.zeros_like(class_mean)
-        
-        for _ in range(min(self.memory_size, len(images))):
-            best_idx = None
-            best_distance = float('inf')
-            
-            for idx, feat in enumerate(features_array):
-                if idx in selected_indices:
-                    continue
-                
-                # Compute distance to class mean
-                new_mean = (current_mean * len(selected_indices) + feat) / (len(selected_indices) + 1)
-                distance = torch.norm(new_mean - class_mean).item()
-                
-                if distance < best_distance:
-                    best_distance = distance
-                    best_idx = idx
-            
-            if best_idx is not None:
-                selected_indices.append(best_idx)
-                current_mean = (current_mean * (len(selected_indices) - 1) + features_array[best_idx]) / len(selected_indices)
-        
-        # Store selected exemplars
-        for idx in selected_indices:
-            self.exemplars[class_idx].append((images[idx], labels[idx]))
-        
-        # Limit memory size
-        if len(self.exemplars[class_idx]) > self.memory_size:
-            self.exemplars[class_idx] = self.exemplars[class_idx][:self.memory_size]
-    
-    def get_replay_batch(self, batch_size, device):
-        """Get a batch of exemplars for replay"""
-        all_exemplars = []
-        for class_idx, exemplar_list in self.exemplars.items():
-            all_exemplars.extend(exemplar_list)
-        
-        if len(all_exemplars) == 0:
-            return None, None
-        
-        # Sample random exemplars
-        num_samples = min(batch_size, len(all_exemplars))
-        indices = np.random.choice(len(all_exemplars), num_samples, replace=False)
-        
-        replay_images = []
-        replay_labels = []
-        
-        for idx in indices:
-            img, label = all_exemplars[idx]
-            replay_images.append(img)
-            replay_labels.append(label)
-        
-        replay_images = torch.stack(replay_images).to(device)
-        replay_labels = torch.tensor(replay_labels, dtype=torch.long).to(device)
-        
-        return replay_images, replay_labels
-    
-    def get_all_exemplars(self):
-        """Get all exemplars"""
-        all_images = []
-        all_labels = []
-        
-        for class_idx, exemplar_list in self.exemplars.items():
-            for img, label in exemplar_list:
-                all_images.append(img)
-                all_labels.append(label)
-        
-        if len(all_images) == 0:
-            return None, None
-        
-        return torch.stack(all_images), torch.tensor(all_labels, dtype=torch.long)
+
+    def penalty(self, model):
+        loss = 0.0
+        for name, p in model.named_parameters():
+            if name in self.fisher:
+                loss = loss + (self.fisher[name] * (p - self.anchor[name]) ** 2).sum()
+        return loss
+
+    def fisher_stats(self):
+        total = sum(f.sum().item() for f in self.fisher.values())
+        largest = max(f.max().item() for f in self.fisher.values())
+        return {"fisher_sum": total, "fisher_max": largest}
 
 
-class CICLTrainer:
-    """Trainer for Class Incremental Continual Learning"""
-    
-    def __init__(self, model, device, exemplar_memory=None, use_amp=False, scaler=None):
-        self.model = model
-        self.device = device
-        self.exemplar_memory = exemplar_memory or ExemplarMemory()
-        self.criterion = nn.CrossEntropyLoss()
-        self.use_amp = use_amp
-        self.scaler = scaler
-        
-    def compute_kd_loss(self, current_outputs, previous_outputs, temperature=config.TEMPERATURE):
-        """Compute knowledge distillation loss"""
-        if previous_outputs is None:
-            return torch.tensor(0.0, device=current_outputs.device)
-        
-        # Soft targets
-        soft_targets = F.softmax(previous_outputs / temperature, dim=1)
-        log_probs = F.log_softmax(current_outputs / temperature, dim=1)
-        
-        kd_loss = F.kl_div(log_probs, soft_targets, reduction='batchmean') * (temperature ** 2)
-        
-        return config.LAMBDA_KD * kd_loss
-    
-    def train_epoch(self, train_loader, optimizer, epoch, task_id=0):
-        """Train for one epoch with mixed precision support"""
-        self.model.train()
-        total_loss = 0.0
-        correct = 0
-        total = 0
-        
-        # Import autocast for mixed precision
-        from torch.cuda.amp import autocast
-        
-        for batch_idx, (data, target) in enumerate(train_loader):
-            # Ensure data is on CUDA device
-            data, target = data.to(self.device, non_blocking=True), target.to(self.device, non_blocking=True)
-            
-            # Get replay samples
-            replay_data, replay_labels = None, None
-            if config.USE_REPLAY and self.exemplar_memory:
-                replay_data, replay_labels = self.exemplar_memory.get_replay_batch(
-                    int(len(data) * config.REPLAY_RATIO), self.device
-                )
-            
-            optimizer.zero_grad()
-            
-            # Forward pass with mixed precision if enabled
-            with autocast(enabled=self.use_amp):
-                # Forward pass on current data
-                outputs = self.model(data)
-                ce_loss = self.criterion(outputs, target)
-                
-                # Replay loss
-                replay_loss = torch.tensor(0.0, device=self.device)
-                if replay_data is not None and replay_labels is not None:
-                    replay_outputs = self.model(replay_data)
-                    replay_loss = self.criterion(replay_outputs, replay_labels)
-                
-                # Knowledge distillation loss
-                kd_loss = torch.tensor(0.0, device=self.device)
-                if config.USE_KNOWLEDGE_DISTILLATION and self.model.previous_model is not None:
-                    with torch.no_grad():
-                        previous_outputs = self.model.previous_model(data)
-                    kd_loss = self.compute_kd_loss(outputs, previous_outputs)
-                
-                # EWC regularization loss
-                ewc_loss = torch.tensor(0.0, device=self.device)
-                if config.USE_REGULARIZATION:
-                    ewc_loss = self.model.ewc_loss()
-                
-                # Total loss
-                total_batch_loss = ce_loss + replay_loss + kd_loss + ewc_loss
-            
-            # Backward pass with gradient scaling for mixed precision
-            if self.use_amp and self.scaler is not None:
-                self.scaler.scale(total_batch_loss).backward()
-                self.scaler.step(optimizer)
-                self.scaler.update()
-            else:
-                total_batch_loss.backward()
-                optimizer.step()
-            
-            total_loss += total_batch_loss.item()
-            pred = outputs.argmax(dim=1)
-            correct += pred.eq(target).sum().item()
-            total += target.size(0)
-            
-            if batch_idx % 10 == 0:
-                print(f'Epoch: {epoch}, Batch: {batch_idx}/{len(train_loader)}, '
-                      f'Loss: {total_batch_loss.item():.4f}, '
-                      f'CE: {ce_loss.item():.4f}, '
-                      f'Replay: {replay_loss.item():.4f}, '
-                      f'KD: {kd_loss.item():.4f}, '
-                      f'EWC: {ewc_loss.item():.4f}, '
-                      f'Acc: {100.*correct/total:.2f}%')
-        
-        avg_loss = total_loss / len(train_loader)
-        accuracy = 100. * correct / total
-        
-        return avg_loss, accuracy
+# ---------------------------------------------------------- distillation
 
+def distillation_loss(new_logits, old_logits, old_classes, temperature):
+    """Keep the new model's answers on the old classes close to the old
+    model's. Multiplying by T^2 keeps the gradient size comparable to the
+    normal loss when the temperature changes."""
+    t = temperature
+    old_p = F.softmax(old_logits[:, old_classes].float() / t, dim=1)
+    new_logp = F.log_softmax(new_logits[:, old_classes].float() / t, dim=1)
+    return F.kl_div(new_logp, old_p, reduction="batchmean") * t * t
+
+
+def frozen_copy(model):
+    old = copy.deepcopy(model)
+    old.eval()
+    for p in old.parameters():
+        p.requires_grad = False
+    return old
+
+
+# --------------------------------------------------------- weight aligning
+
+@torch.no_grad()
+def weight_align(fc, old_classes, new_classes):
+    """After a task, the new classes' output weights are usually larger than
+    the old ones, so the model favours them. Scale the new weights so their
+    average size matches the old ones (Zhao et al., CVPR 2020)."""
+    w = fc.weight
+    old_norm = w[old_classes].norm(dim=1).mean()
+    new_norm = w[new_classes].norm(dim=1).mean()
+    gamma = (old_norm / new_norm).item()
+    w[new_classes] *= gamma
+    return gamma
