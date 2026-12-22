@@ -88,7 +88,20 @@ python compare.py          # results/summary.md and results/summary.png
 ```
 
 Runs: `finetune`, `ewc`, `replay`, `replay_kd`, `replay_kd_ewc`,
-`improved`, `joint`. Options such as `--epochs`, `--memory`,
+`improved`, `joint`, `improved_noewc`, `joint_fixed`. Backbones:
+`densenet201` (default), `convnext_tiny`, `efficientnet_v2_s`.
+
+Frozen pretrained model (the image model is never trained, only a small
+classifier on top):
+
+```bash
+python frozen_cil.py --backbone dinov2_vitb14
+```
+
+This runs three versions: nearest class average (`frozen_ncm`), a linear
+head trained task by task with replay of stored feature vectors
+(`frozen_head`), and the same head trained on all classes at once
+(`frozen_joint`). Options such as `--epochs`, `--memory`,
 `--ewc-lambda`, `--lr-backbone` and `--seed` can be changed per run.
 
 Quick check on CPU with fake images:
@@ -147,6 +160,7 @@ Problems found when going back over it:
 config.py                 settings and paths
 data_preprocessing.py     merge, de-duplicate, split by lesion, cache images
 train.py                  one run (choose with --run)
+frozen_cil.py             runs with a frozen pretrained model (DINOv2 etc.)
 compare.py                table and plot over all finished runs
 models/cicl_model.py      network, replay memory, EWC, distillation, weight aligning
 notebooks/                Kaggle notebook that runs everything

@@ -15,7 +15,8 @@ import matplotlib.pyplot as plt
 
 import config
 
-ORDER = ["finetune", "ewc", "replay", "replay_kd", "replay_kd_ewc", "improved", "joint"]
+ORDER = ["finetune", "ewc", "replay", "replay_kd", "replay_kd_ewc", "improved", "joint",
+         "improved_noewc", "joint_fixed", "frozen_ncm", "frozen_head", "frozen_joint"]
 
 
 def fmt(x):
@@ -40,13 +41,14 @@ def main():
         return
 
     lines = [
-        "| Run | Replay | KD | EWC | Avg accuracy (%) | Avg forgetting (points) | Balanced acc (%) | Macro F1 (%) | Minutes |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| Run | Backbone | Frozen | Replay | KD | EWC | Avg accuracy (%) | Avg forgetting (points) | Balanced acc (%) | Macro F1 (%) | Minutes |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for h in runs:
         o, f = h["options"], h["final"]
         yes = lambda k: "yes" if o.get(k) else ""
-        lines.append(f"| {h['run']} | {yes('replay')} | {yes('kd')} | {yes('ewc')} | {fmt(f['avg_acc'])} | "
+        backbone = h["args"].get("backbone", "densenet201")
+        lines.append(f"| {h['run']} | {backbone} | {yes('frozen')} | {yes('replay')} | {yes('kd')} | {yes('ewc')} | {fmt(f['avg_acc'])} | "
                      f"{fmt(f['avg_forgetting'])} | {fmt(f['test_balanced_acc'])} | {fmt(f['test_macro_f1'])} | "
                      f"{f['total_minutes']} |")
 

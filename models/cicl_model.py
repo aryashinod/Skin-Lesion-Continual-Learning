@@ -23,6 +23,16 @@ class CICLNet(nn.Module):
             net = models.densenet201(weights=weights)
             feat_dim = net.classifier.in_features
             net.classifier = nn.Identity()
+        elif backbone == "convnext_tiny":
+            weights = models.ConvNeXt_Tiny_Weights.IMAGENET1K_V1 if pretrained else None
+            net = models.convnext_tiny(weights=weights)
+            feat_dim = net.classifier[2].in_features
+            net.classifier[2] = nn.Identity()  # keep the LayerNorm and Flatten
+        elif backbone == "efficientnet_v2_s":
+            weights = models.EfficientNet_V2_S_Weights.IMAGENET1K_V1 if pretrained else None
+            net = models.efficientnet_v2_s(weights=weights)
+            feat_dim = net.classifier[1].in_features
+            net.classifier = nn.Identity()
         elif backbone == "tiny":
             # very small network, only for quick tests on CPU
             net = nn.Sequential(

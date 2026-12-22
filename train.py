@@ -11,6 +11,7 @@ Examples:
     python train.py --run replay_kd_ewc
     python train.py --run improved --epochs 10
     python train.py --run joint
+    python train.py --run improved_noewc --backbone convnext_tiny
 """
 
 import os
@@ -47,6 +48,11 @@ RUNS = {
     "improved":      {"replay": True, "kd": True, "ewc": True,
                       "wa": True, "balanced": True, "lr_backbone": 1e-4},
     "joint":         {"joint": True},
+    # round 2: EWC did not help in round 1, so it is left out here, and the
+    # joint run gets the same training fixes so it is a fair ceiling
+    "improved_noewc": {"replay": True, "kd": True,
+                       "wa": True, "balanced": True, "lr_backbone": 1e-4},
+    "joint_fixed":   {"joint": True, "balanced": True, "lr_backbone": 1e-4},
 }
 
 
@@ -147,7 +153,10 @@ def main():
     torch.backends.cudnn.benchmark = device.type == "cuda"
     use_amp = device.type == "cuda"
 
-    run_name = args.run + (f"_{args.tag}" if args.tag else "") + f"_seed{args.seed}"
+    run_name = args.run
+    if args.backbone != "densenet201":
+        run_name += f"_{args.backbone}"
+    run_name += (f"_{args.tag}" if args.tag else "") + f"_seed{args.seed}"
     out_dir = os.path.join(config.RESULTS_DIR, run_name)
     os.makedirs(out_dir, exist_ok=True)
     print(f"Run: {run_name}  device: {device}  options: {opts}")
@@ -155,8 +164,8 @@ def main():
     # ---------------------------------------------------------------- data
     df = load_splits()
     if args.max_per_class:
-        train_part = (df[df.split == "train"].groupby("label", group_keys=False)
-                      .apply(lambda g: g.sample(min(len(g), args.max_per_class), random_state=args.seed)))
+        train_part = (df[df.split == "train"].sample(frac=1, random_state=args.seed)
+                      .groupby("label").head(args.max_per_class))
         df = pd.concat([train_part, df[df.split != "train"]])
 
     tasks = [config.task_classes(t) for t in range(config.NUM_TASKS)]
