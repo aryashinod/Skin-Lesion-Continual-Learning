@@ -140,8 +140,8 @@ def split_by_lesion(df, test_fraction, val_fraction, seed):
     for label in sorted(df["label"].unique()):
         rows = df[df["label"] == label]
         sizes = rows.groupby("group").size()
-        groups = sizes.index.to_numpy()
-        rng.shuffle(groups)
+        # shuffle a copy: shuffling sizes.index in place would scramble the counts
+        groups = rng.permutation(sizes.index.to_numpy())
 
         n = len(rows)
         test_target, val_target = test_fraction * n, val_fraction * n
@@ -195,7 +195,10 @@ def print_summary(df):
     print("\nImages per class and split:")
     table = df.pivot_table(index="label", columns="split", values="image_id", aggfunc="count", fill_value=0)
     table.index = [config.CLASSES[i] for i in table.index]
-    print(table[["train", "val", "test"]].to_string())
+    table = table[["train", "val", "test"]]
+    shares = table.div(table.sum(axis=1), axis=0).mul(100).round(1)
+    shares.columns = [f"{c} %" for c in shares.columns]
+    print(pd.concat([table, shares], axis=1).to_string())
     print(f"Total: {len(df)}")
 
 
