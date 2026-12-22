@@ -1,0 +1,27 @@
+Extracting features with convnext_tiny...
+Downloading: "https://download.pytorch.org/models/convnext_tiny-983f1562.pth" to /root/.cache/torch/hub/checkpoints/convnext_tiny-983f1562.pth
+  0%|          | 0.00/109M [00:00<?, ?B/s] 16%|█▌        | 17.4M/109M [00:00<00:00, 182MB/s] 34%|███▍      | 37.2M/109M [00:00<00:00, 197MB/s] 52%|█████▏    | 57.0M/109M [00:00<00:00, 201MB/s] 70%|███████   | 76.9M/109M [00:00<00:00, 204MB/s] 88%|████████▊ | 96.5M/109M [00:00<00:00, 204MB/s]100%|██████████| 109M/109M [00:00<00:00, 203MB/s] 
+  0/17699
+  6400/17699
+  12800/17699
+  0/2552
+  0/5080
+Feature extraction took 0.8 min
+
+########## frozen_ncm_convnext_tiny_seed0 ##########
+task 0: test per task T0 60.10% | all seen: balanced 57.64%  val balanced 55.95%
+task 1: test per task T0 27.32%  T1 48.79% | all seen: balanced 42.95%  val balanced 42.09%
+task 2: test per task T0 24.70%  T1 29.76%  T2 56.89% | all seen: balanced 40.35%  val balanced 36.86%
+task 3: test per task T0 17.34%  T1 23.88%  T2 51.03%  T3 32.58% | all seen: balanced 36.95%  val balanced 37.68%
+Finished frozen_ncm_convnext_tiny_seed0: average accuracy 31.21%, average forgetting 24.51, balanced accuracy 36.95%
+
+########## frozen_head_convnext_tiny_seed0 ##########
+task 0: test per task T0 73.87% | all seen: balanced 69.72%  val balanced 73.95%
+task 1: test per task T0 56.89%  T1 66.26% | all seen: balanced 54.87%  val balanced 64.59%
+task 2: test per task T0 56.41%  T1 36.33%  T2 70.53% | all seen: balanced 52.94%  val balanced 55.73%
+task 3: test per task T0 37.29%  T1 38.41%  T2 61.55%  T3 67.42% | all seen: balanced 50.84%  val balanced 50.18%
+Finished frozen_head_convnext_tiny_seed0: average accuracy 51.17%, average forgetting 24.47, balanced accuracy 50.84%
+
+########## frozen_joint_convnext_tiny_seed0 ##########
+task 0: test per task T0 49.64%  T1 42.73%  T2 65.82%  T3 50.56% | all seen: balanced 51.18%  val balanced 52.58%
+Finished frozen_joint_convnext_tiny_seed0: average accuracy 52.19%, average forgetting -, balanced accuracy 51.18%

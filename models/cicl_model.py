@@ -15,6 +15,22 @@ import torch.nn.functional as F
 from torchvision import models
 
 
+DINOV2_TIMM = {"dinov2_vits14": "vit_small_patch14_dinov2.lvd142m",
+               "dinov2_vitb14": "vit_base_patch14_dinov2.lvd142m"}
+
+
+def load_dinov2(name, pretrained=True, img_size=224):
+    """DINOv2 from torch.hub; falls back to the same weights through timm."""
+    if pretrained:
+        try:
+            return torch.hub.load("facebookresearch/dinov2", name)
+        except Exception as e:
+            print(f"torch.hub failed ({e}); trying timm")
+    import timm
+    return timm.create_model(DINOV2_TIMM[name], pretrained=pretrained,
+                             num_classes=0, img_size=img_size)
+
+
 class CICLNet(nn.Module):
     def __init__(self, num_classes, backbone="densenet201", pretrained=True):
         super().__init__()
@@ -33,6 +49,9 @@ class CICLNet(nn.Module):
             net = models.efficientnet_v2_s(weights=weights)
             feat_dim = net.classifier[1].in_features
             net.classifier = nn.Identity()
+        elif backbone.startswith("dinov2"):
+            net = load_dinov2(backbone, pretrained)
+            feat_dim = net.embed_dim
         elif backbone == "tiny":
             # very small network, only for quick tests on CPU
             net = nn.Sequential(
@@ -54,6 +73,20 @@ class CICLNet(nn.Module):
         # no bias, so weight aligning only has to deal with the weights
         self.fc = nn.Linear(512, num_classes, bias=False)
 
+    def freeze_blocks(self, n):
+        """Keep the first n transformer blocks (and the patch embedding) fixed;
+        only the later blocks, the head and the classifier train."""
+        if n <= 0:
+            return 0
+        frozen = 0
+        early = ("patch_embed", "cls_token", "pos_embed", "mask_token", "register_tokens")
+        for name, p in self.backbone.named_parameters():
+            parts = name.split(".")
+            if name.startswith(early) or (parts[0] == "blocks" and int(parts[1]) < n):
+                p.requires_grad = False
+                frozen += p.numel()
+        return frozen
+
     def features(self, x):
         return self.backbone(x)
 
@@ -62,7 +95,7 @@ class CICLNet(nn.Module):
 
     def param_groups(self, lr_backbone, lr_head):
         return [
-            {"params": self.backbone.parameters(), "lr": lr_backbone},
+            {"params": [p for p in self.backbone.parameters() if p.requires_grad], "lr": lr_backbone},
             {"params": list(self.head.parameters()) + list(self.fc.parameters()), "lr": lr_head},
         ]
 

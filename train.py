@@ -53,6 +53,9 @@ RUNS = {
     "improved_noewc": {"replay": True, "kd": True,
                        "wa": True, "balanced": True, "lr_backbone": 1e-4},
     "joint_fixed":   {"joint": True, "balanced": True, "lr_backbone": 1e-4},
+    # round 3: logit adjustment instead of balanced sampling for the rare classes
+    "improved_la":   {"replay": True, "kd": True, "wa": True,
+                      "logit_adjust": True, "lr_backbone": 1e-4},
 }
 
 
@@ -69,6 +72,8 @@ def get_args():
     p.add_argument("--batch-size", type=int, default=config.BATCH_SIZE)
     p.add_argument("--backbone", default="densenet201")
     p.add_argument("--no-pretrained", action="store_true")
+    p.add_argument("--freeze-blocks", type=int, default=0,
+                   help="DINOv2 only: keep the first N transformer blocks fixed")
     p.add_argument("--max-per-class", type=int, default=None,
                    help="use at most this many training images per class (quick tests)")
     p.add_argument("--device", default=None)
@@ -76,8 +81,8 @@ def get_args():
     p.add_argument("--tag", default="", help="added to the output folder name")
     args = p.parse_args()
 
-    opts = {"replay": False, "kd": False, "ewc": False, "wa": False,
-            "balanced": False, "joint": False, "lr_backbone": config.LR_BACKBONE}
+    opts = {"replay": False, "kd": False, "ewc": False, "wa": False, "balanced": False,
+            "logit_adjust": False, "joint": False, "lr_backbone": config.LR_BACKBONE}
     opts.update(RUNS[args.run])
     if args.lr_backbone is not None:
         opts["lr_backbone"] = args.lr_backbone
@@ -179,6 +184,9 @@ def main():
 
     # --------------------------------------------------------------- model
     model = CICLNet(config.NUM_CLASSES, args.backbone, pretrained=not args.no_pretrained).to(device)
+    if args.freeze_blocks:
+        n = model.freeze_blocks(args.freeze_blocks)
+        print(f"Froze the first {args.freeze_blocks} blocks ({n / 1e6:.1f}M weights)")
     memory = ExemplarMemory(args.memory) if opts["replay"] else None
     ewc = OnlineEWC() if opts["ewc"] else None
     old_model = None
@@ -189,6 +197,7 @@ def main():
         "args": vars(args),
         "tasks": tasks,
         "trained_as": train_tasks,
+        "input_size": config.INPUT_SIZE,
         "counts": {s: {config.CLASSES[k]: int(v) for k, v in
                        df[df.split == s].label.value_counts().sort_index().items()}
                    for s in ["train", "val", "test"]},
@@ -213,6 +222,16 @@ def main():
             print(f"Training images: {len(paths)}")
 
         loader = make_loader(paths, labels, True, args.batch_size, opts["balanced"], args.seed + t)
+
+        # Logit adjustment (Menon et al., 2021): during training only, add
+        # log(class frequency) to each class score, so frequent classes have to
+        # win by a larger margin. At test time the plain scores are used.
+        la_bias = None
+        if opts["logit_adjust"]:
+            counts = torch.bincount(torch.tensor(labels), minlength=config.NUM_CLASSES).float()
+            la_bias = torch.zeros(config.NUM_CLASSES)
+            la_bias[seen] = torch.log(counts[seen].clamp_min(1) / counts[seen].sum())
+            la_bias = la_bias.to(device)
         val_loader = make_loader(*rows("val", seen), False, args.batch_size)
 
         optimizer = torch.optim.Adam(model.param_groups(opts["lr_backbone"], args.lr_head),
@@ -229,7 +248,8 @@ def main():
                 optimizer.zero_grad(set_to_none=True)
                 with torch.autocast(device.type, enabled=use_amp):
                     logits = mask_unseen(model(x), seen)
-                    ce = F.cross_entropy(logits.float(), y)
+                    ce_logits = logits.float() if la_bias is None else logits.float() + la_bias
+                    ce = F.cross_entropy(ce_logits, y)
                     loss = ce
                     kd = torch.zeros((), device=device)
                     if old_model is not None and old_classes:

@@ -45,8 +45,8 @@ VAL_FRACTION = 0.1
 SPLIT_SEED = 42
 
 # Images
-CACHE_SIZE = 256      # shorter side of the cached copy
-INPUT_SIZE = 224
+CACHE_SIZE = int(os.environ.get("CACHE_SIZE", 256))  # shorter side of the cached copy
+INPUT_SIZE = int(os.environ.get("INPUT_SIZE", 224))  # size the network sees
 MEAN = [0.485, 0.456, 0.406]
 STD = [0.229, 0.224, 0.225]
 

@@ -31,22 +31,14 @@ from sklearn.metrics import balanced_accuracy_score, f1_score, confusion_matrix
 
 import config
 from data_preprocessing import load_splits, SkinLesionDataset, get_transforms
-from models.cicl_model import CICLNet, mask_unseen, herding, weight_align
+from models.cicl_model import CICLNet, mask_unseen, herding, weight_align, load_dinov2
 from train import forgetting, accuracy, set_seed
 
 
 def load_backbone(name, pretrained=True):
     """Return a frozen feature extractor: images -> (batch, dim)."""
     if name.startswith("dinov2"):
-        try:
-            net = torch.hub.load("facebookresearch/dinov2", name)
-        except Exception as e:
-            # same weights through timm, if torch.hub cannot reach GitHub
-            print(f"torch.hub failed ({e}); trying timm")
-            import timm
-            timm_names = {"dinov2_vits14": "vit_small_patch14_dinov2.lvd142m",
-                          "dinov2_vitb14": "vit_base_patch14_dinov2.lvd142m"}
-            net = timm.create_model(timm_names[name], pretrained=True, num_classes=0, img_size=224)
+        net = load_dinov2(name, pretrained)
     else:
         net = CICLNet(config.NUM_CLASSES, name, pretrained=pretrained).backbone
     net.eval()

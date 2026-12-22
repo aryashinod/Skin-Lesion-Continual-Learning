@@ -1,0 +1,20 @@
+Run: joint_fixed_convnext_tiny_seed0  device: cuda  options: {'replay': False, 'kd': False, 'ewc': False, 'wa': False, 'balanced': True, 'joint': True, 'lr_backbone': 0.0001}
+
+=== Task 0: new classes ['AKIEC', 'BCC', 'BKL', 'DF', 'MEL', 'NV', 'SCC', 'VASC'] ===
+Training images: 17699
+task 0 epoch 1/10  loss 0.9108 (ce 0.9108, kd 0.0000, ewc 0.0000)  val acc 55.49%  balanced 56.16%
+task 0 epoch 2/10  loss 0.5225 (ce 0.5225, kd 0.0000, ewc 0.0000)  val acc 65.52%  balanced 58.04%
+task 0 epoch 3/10  loss 0.3648 (ce 0.3648, kd 0.0000, ewc 0.0000)  val acc 63.32%  balanced 54.07%
+task 0 epoch 4/10  loss 0.2973 (ce 0.2973, kd 0.0000, ewc 0.0000)  val acc 69.71%  balanced 55.41%
+task 0 epoch 5/10  loss 0.2312 (ce 0.2312, kd 0.0000, ewc 0.0000)  val acc 70.02%  balanced 57.29%
+task 0 epoch 6/10  loss 0.1687 (ce 0.1687, kd 0.0000, ewc 0.0000)  val acc 70.96%  balanced 54.12%
+task 0 epoch 7/10  loss 0.1284 (ce 0.1284, kd 0.0000, ewc 0.0000)  val acc 73.00%  balanced 57.34%
+task 0 epoch 8/10  loss 0.1093 (ce 0.1093, kd 0.0000, ewc 0.0000)  val acc 70.34%  balanced 56.13%
+task 0 epoch 9/10  loss 0.0928 (ce 0.0928, kd 0.0000, ewc 0.0000)  val acc 73.32%  balanced 56.74%
+task 0 epoch 10/10  loss 0.0825 (ce 0.0825, kd 0.0000, ewc 0.0000)  val acc 73.51%  balanced 56.35%
+Test accuracy per task: T0 67.34%  T1 64.36%  T2 79.78%  T3 35.96%
+All seen classes: acc 74.43%  balanced 54.77%  macro F1 55.88%
+Task 0 took 16.2 min
+
+Finished joint_fixed_convnext_tiny_seed0: average accuracy 61.86%, average forgetting None, balanced accuracy 54.77%, total 16.2 min
+Saved /kaggle/working/results/joint_fixed_convnext_tiny_seed0/history.json

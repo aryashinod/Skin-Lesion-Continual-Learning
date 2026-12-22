@@ -88,8 +88,17 @@ python compare.py          # results/summary.md and results/summary.png
 ```
 
 Runs: `finetune`, `ewc`, `replay`, `replay_kd`, `replay_kd_ewc`,
-`improved`, `joint`, `improved_noewc`, `joint_fixed`. Backbones:
-`densenet201` (default), `convnext_tiny`, `efficientnet_v2_s`.
+`improved`, `joint`, `improved_noewc`, `improved_la` (logit adjustment
+instead of balanced sampling), `joint_fixed`. Backbones: `densenet201`
+(default), `convnext_tiny`, `efficientnet_v2_s`, `dinov2_vitb14`
+(`--freeze-blocks N` keeps its first N blocks fixed).
+
+Bigger images: make a second cache and point the run at it, e.g.
+
+```bash
+CACHE_DIR=cache384 CACHE_SIZE=440 python data_preprocessing.py
+CACHE_DIR=cache384 CACHE_SIZE=440 INPUT_SIZE=384 python train.py --run improved_noewc --backbone convnext_tiny --batch-size 16 --tag 384
+```
 
 Frozen pretrained model (the image model is never trained, only a small
 classifier on top):

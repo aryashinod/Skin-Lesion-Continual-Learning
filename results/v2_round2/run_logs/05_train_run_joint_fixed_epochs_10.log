@@ -1,0 +1,20 @@
+Run: joint_fixed_seed0  device: cuda  options: {'replay': False, 'kd': False, 'ewc': False, 'wa': False, 'balanced': True, 'joint': True, 'lr_backbone': 0.0001}
+
+=== Task 0: new classes ['AKIEC', 'BCC', 'BKL', 'DF', 'MEL', 'NV', 'SCC', 'VASC'] ===
+Training images: 17699
+task 0 epoch 1/10  loss 0.9771 (ce 0.9771, kd 0.0000, ewc 0.0000)  val acc 59.37%  balanced 55.98%
+task 0 epoch 2/10  loss 0.6385 (ce 0.6385, kd 0.0000, ewc 0.0000)  val acc 61.60%  balanced 54.52%
+task 0 epoch 3/10  loss 0.5060 (ce 0.5060, kd 0.0000, ewc 0.0000)  val acc 64.46%  balanced 59.46%
+task 0 epoch 4/10  loss 0.4056 (ce 0.4056, kd 0.0000, ewc 0.0000)  val acc 67.55%  balanced 55.40%
+task 0 epoch 5/10  loss 0.3236 (ce 0.3236, kd 0.0000, ewc 0.0000)  val acc 64.73%  balanced 57.09%
+task 0 epoch 6/10  loss 0.2545 (ce 0.2545, kd 0.0000, ewc 0.0000)  val acc 68.42%  balanced 55.10%
+task 0 epoch 7/10  loss 0.2038 (ce 0.2038, kd 0.0000, ewc 0.0000)  val acc 70.69%  balanced 58.53%
+task 0 epoch 8/10  loss 0.1676 (ce 0.1676, kd 0.0000, ewc 0.0000)  val acc 70.69%  balanced 55.54%
+task 0 epoch 9/10  loss 0.1417 (ce 0.1417, kd 0.0000, ewc 0.0000)  val acc 72.18%  balanced 56.42%
+task 0 epoch 10/10  loss 0.1264 (ce 0.1264, kd 0.0000, ewc 0.0000)  val acc 72.37%  balanced 57.51%
+Test accuracy per task: T0 66.27%  T1 58.65%  T2 78.92%  T3 45.51%
+All seen classes: acc 73.35%  balanced 57.35%  macro F1 58.72%
+Task 0 took 25.4 min
+
+Finished joint_fixed_seed0: average accuracy 62.34%, average forgetting None, balanced accuracy 57.35%, total 25.4 min
+Saved /kaggle/working/results/joint_fixed_seed0/history.json
