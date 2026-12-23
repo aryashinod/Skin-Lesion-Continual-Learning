@@ -1,0 +1,28 @@
+Lesion ids for ISIC 2019 taken from /kaggle/input/datasets/salviohexia/isic-2019-skin-lesion-images-for-classification/ISIC_2019_Training_Metadata.csv
+HAM10000 images: 10015
+ISIC 2019 images: 25331
+Images found in both: 10015
+WARNING: 197 shared images have different labels; keeping the ISIC label
+Unique images after merging: 25331
+
+Resizing images...
+  cached 0/25331
+  cached 5000/25331
+  cached 10000/25331
+  cached 15000/25331
+  cached 20000/25331
+  cached 25000/25331
+
+Images per class and split:
+       train   val  test  train %  val %  test %
+AKIEC    604    89   174     69.7   10.3    20.1
+BCC     2322   333   668     69.9   10.0    20.1
+BKL     1822   274   528     69.4   10.4    20.1
+DF       164    25    50     68.6   10.5    20.9
+MEL     3163   454   905     69.9   10.0    20.0
+NV      9010  1288  2577     70.0   10.0    20.0
+SCC      439    63   126     69.9   10.0    20.1
+VASC     175    26    52     69.2   10.3    20.6
+Total: 25331
+
+Saved /tmp/cache384/splits.csv

@@ -1,0 +1,73 @@
+Run: improved_noewc_convnext_tiny_seed1  device: cuda  options: {'replay': True, 'kd': True, 'ewc': False, 'wa': True, 'balanced': True, 'logit_adjust': False, 'joint': False, 'lr_backbone': 0.0001}
+Downloading: "https://download.pytorch.org/models/convnext_tiny-983f1562.pth" to /root/.cache/torch/hub/checkpoints/convnext_tiny-983f1562.pth
+  0%|          | 0.00/109M [00:00<?, ?B/s] 19%|█▉        | 20.9M/109M [00:00<00:00, 219MB/s] 41%|████▏     | 45.1M/109M [00:00<00:00, 239MB/s] 63%|██████▎   | 69.0M/109M [00:00<00:00, 244MB/s] 86%|████████▌ | 93.4M/109M [00:00<00:00, 248MB/s]100%|██████████| 109M/109M [00:00<00:00, 245MB/s] 
+
+=== Task 0: new classes ['AKIEC', 'BCC'] ===
+Training images: 2926
+task 0 epoch 1/10  loss 0.4925 (ce 0.4925, kd 0.0000, ewc 0.0000)  val acc 85.78%  balanced 73.29%
+task 0 epoch 2/10  loss 0.2975 (ce 0.2975, kd 0.0000, ewc 0.0000)  val acc 86.02%  balanced 75.50%
+task 0 epoch 3/10  loss 0.2136 (ce 0.2136, kd 0.0000, ewc 0.0000)  val acc 82.23%  balanced 80.92%
+task 0 epoch 4/10  loss 0.1467 (ce 0.1467, kd 0.0000, ewc 0.0000)  val acc 85.31%  balanced 76.69%
+task 0 epoch 5/10  loss 0.1016 (ce 0.1016, kd 0.0000, ewc 0.0000)  val acc 87.20%  balanced 80.78%
+task 0 epoch 6/10  loss 0.0748 (ce 0.0748, kd 0.0000, ewc 0.0000)  val acc 86.26%  balanced 75.65%
+task 0 epoch 7/10  loss 0.0679 (ce 0.0679, kd 0.0000, ewc 0.0000)  val acc 84.36%  balanced 78.56%
+task 0 epoch 8/10  loss 0.0338 (ce 0.0338, kd 0.0000, ewc 0.0000)  val acc 86.26%  balanced 75.24%
+task 0 epoch 9/10  loss 0.0337 (ce 0.0337, kd 0.0000, ewc 0.0000)  val acc 86.26%  balanced 79.77%
+task 0 epoch 10/10  loss 0.0289 (ce 0.0289, kd 0.0000, ewc 0.0000)  val acc 87.44%  balanced 77.63%
+Test accuracy per task: T0 87.77%
+All seen classes: acc 87.77%  balanced 75.93%  macro F1 78.95%
+Task 0 took 3.2 min
+
+=== Task 1: new classes ['BKL', 'DF'] ===
+Training images: 1986 new + 1604 from memory
+task 1 epoch 1/10  loss 0.9745 (ce 0.6853, kd 0.2892, ewc 0.0000)  val acc 68.79%  balanced 61.19%
+task 1 epoch 2/10  loss 0.6473 (ce 0.3681, kd 0.2793, ewc 0.0000)  val acc 72.82%  balanced 64.99%
+task 1 epoch 3/10  loss 0.5460 (ce 0.2965, kd 0.2496, ewc 0.0000)  val acc 70.04%  balanced 61.11%
+task 1 epoch 4/10  loss 0.3885 (ce 0.2113, kd 0.1772, ewc 0.0000)  val acc 77.12%  balanced 65.23%
+task 1 epoch 5/10  loss 0.3296 (ce 0.1629, kd 0.1667, ewc 0.0000)  val acc 72.82%  balanced 58.67%
+task 1 epoch 6/10  loss 0.2982 (ce 0.1529, kd 0.1453, ewc 0.0000)  val acc 76.42%  balanced 64.46%
+task 1 epoch 7/10  loss 0.2272 (ce 0.1068, kd 0.1204, ewc 0.0000)  val acc 77.39%  balanced 66.57%
+task 1 epoch 8/10  loss 0.2235 (ce 0.1049, kd 0.1186, ewc 0.0000)  val acc 76.42%  balanced 66.36%
+task 1 epoch 9/10  loss 0.1977 (ce 0.0837, kd 0.1139, ewc 0.0000)  val acc 77.81%  balanced 66.34%
+task 1 epoch 10/10  loss 0.1834 (ce 0.0943, kd 0.0892, ewc 0.0000)  val acc 78.78%  balanced 67.04%
+Weight aligning: new-class weights scaled by 0.983
+Test accuracy per task: T0 70.19%  T1 76.64%
+All seen classes: acc 72.82%  balanced 55.94%  macro F1 56.68%
+Task 1 took 4.6 min
+
+=== Task 2: new classes ['MEL', 'NV'] ===
+Training images: 12173 new + 1664 from memory
+task 2 epoch 1/10  loss 0.8577 (ce 0.5574, kd 0.3002, ewc 0.0000)  val acc 63.54%  balanced 62.39%
+task 2 epoch 2/10  loss 0.6005 (ce 0.3754, kd 0.2250, ewc 0.0000)  val acc 69.96%  balanced 62.73%
+task 2 epoch 3/10  loss 0.4920 (ce 0.3004, kd 0.1916, ewc 0.0000)  val acc 67.48%  balanced 57.72%
+task 2 epoch 4/10  loss 0.4203 (ce 0.2409, kd 0.1793, ewc 0.0000)  val acc 68.82%  balanced 57.30%
+task 2 epoch 5/10  loss 0.3523 (ce 0.2005, kd 0.1518, ewc 0.0000)  val acc 71.54%  balanced 59.19%
+task 2 epoch 6/10  loss 0.3051 (ce 0.1686, kd 0.1364, ewc 0.0000)  val acc 72.47%  balanced 60.29%
+task 2 epoch 7/10  loss 0.2593 (ce 0.1403, kd 0.1190, ewc 0.0000)  val acc 71.58%  balanced 57.64%
+task 2 epoch 8/10  loss 0.2268 (ce 0.1220, kd 0.1048, ewc 0.0000)  val acc 72.27%  balanced 59.85%
+task 2 epoch 9/10  loss 0.2085 (ce 0.1139, kd 0.0946, ewc 0.0000)  val acc 73.12%  balanced 60.15%
+task 2 epoch 10/10  loss 0.1885 (ce 0.0978, kd 0.0906, ewc 0.0000)  val acc 73.41%  balanced 60.57%
+Weight aligning: new-class weights scaled by 0.866
+Test accuracy per task: T0 62.71%  T1 44.46%  T2 80.96%
+All seen classes: acc 73.52%  balanced 55.53%  macro F1 56.55%
+Task 2 took 16.9 min
+
+=== Task 3: new classes ['SCC', 'VASC'] ===
+Training images: 614 new + 1829 from memory
+task 3 epoch 1/10  loss 0.9450 (ce 0.5670, kd 0.3780, ewc 0.0000)  val acc 62.19%  balanced 56.32%
+task 3 epoch 2/10  loss 0.6645 (ce 0.3430, kd 0.3215, ewc 0.0000)  val acc 67.36%  balanced 58.54%
+task 3 epoch 3/10  loss 0.5919 (ce 0.2720, kd 0.3199, ewc 0.0000)  val acc 65.20%  balanced 55.05%
+task 3 epoch 4/10  loss 0.4962 (ce 0.2284, kd 0.2678, ewc 0.0000)  val acc 66.38%  balanced 57.76%
+task 3 epoch 5/10  loss 0.4253 (ce 0.1857, kd 0.2395, ewc 0.0000)  val acc 67.28%  balanced 61.30%
+task 3 epoch 6/10  loss 0.3631 (ce 0.1595, kd 0.2036, ewc 0.0000)  val acc 65.44%  balanced 60.76%
+task 3 epoch 7/10  loss 0.3369 (ce 0.1607, kd 0.1762, ewc 0.0000)  val acc 68.10%  balanced 61.37%
+task 3 epoch 8/10  loss 0.2925 (ce 0.1415, kd 0.1509, ewc 0.0000)  val acc 66.42%  balanced 60.31%
+task 3 epoch 9/10  loss 0.2884 (ce 0.1506, kd 0.1378, ewc 0.0000)  val acc 66.81%  balanced 60.68%
+task 3 epoch 10/10  loss 0.2672 (ce 0.1239, kd 0.1433, ewc 0.0000)  val acc 67.48%  balanced 60.57%
+Weight aligning: new-class weights scaled by 1.102
+Test accuracy per task: T0 49.64%  T1 47.23%  T2 75.82%  T3 72.47%
+All seen classes: acc 68.11%  balanced 55.93%  macro F1 49.36%
+Task 3 took 3.9 min
+
+Finished improved_noewc_convnext_tiny_seed1: average accuracy 61.29%, average forgetting 24.23, balanced accuracy 55.93%, total 28.5 min
+Saved /kaggle/working/results/improved_noewc_convnext_tiny_seed1/history.json

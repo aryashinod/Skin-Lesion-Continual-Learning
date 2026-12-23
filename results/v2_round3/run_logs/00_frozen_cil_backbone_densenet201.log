@@ -1,0 +1,27 @@
+Extracting features with densenet201...
+Downloading: "https://download.pytorch.org/models/densenet201-c1103571.pth" to /root/.cache/torch/hub/checkpoints/densenet201-c1103571.pth
+  0%|          | 0.00/77.4M [00:00<?, ?B/s] 27%|██▋       | 20.9M/77.4M [00:00<00:00, 219MB/s] 59%|█████▉    | 45.5M/77.4M [00:00<00:00, 242MB/s] 90%|█████████ | 69.8M/77.4M [00:00<00:00, 247MB/s]100%|██████████| 77.4M/77.4M [00:00<00:00, 245MB/s]
+  0/17699
+  6400/17699
+  12800/17699
+  0/2552
+  0/5080
+Feature extraction took 1.1 min
+
+########## frozen_ncm_densenet201_seed0 ##########
+task 0: test per task T0 63.90% | all seen: balanced 61.31%  val balanced 56.85%
+task 1: test per task T0 34.92%  T1 47.40% | all seen: balanced 43.04%  val balanced 40.54%
+task 2: test per task T0 33.61%  T1 29.41%  T2 57.29% | all seen: balanced 41.08%  val balanced 37.80%
+task 3: test per task T0 22.09%  T1 23.36%  T2 54.94%  T3 46.63% | all seen: balanced 40.09%  val balanced 40.43%
+Finished frozen_ncm_densenet201_seed0: average accuracy 36.75%, average forgetting 22.74, balanced accuracy 40.09%
+
+########## frozen_head_densenet201_seed0 ##########
+task 0: test per task T0 79.45% | all seen: balanced 75.58%  val balanced 78.56%
+task 1: test per task T0 62.47%  T1 65.40% | all seen: balanced 57.88%  val balanced 61.12%
+task 2: test per task T0 60.93%  T1 42.56%  T2 69.13% | all seen: balanced 55.23%  val balanced 54.21%
+task 3: test per task T0 47.98%  T1 42.39%  T2 63.12%  T3 49.44% | all seen: balanced 51.45%  val balanced 54.96%
+Finished frozen_head_densenet201_seed0: average accuracy 50.73%, average forgetting 20.16, balanced accuracy 51.45%
+
+########## frozen_joint_densenet201_seed0 ##########
+task 0: test per task T0 53.80%  T1 43.60%  T2 65.71%  T3 46.63% | all seen: balanced 52.16%  val balanced 54.65%
+Finished frozen_joint_densenet201_seed0: average accuracy 52.43%, average forgetting -, balanced accuracy 52.16%

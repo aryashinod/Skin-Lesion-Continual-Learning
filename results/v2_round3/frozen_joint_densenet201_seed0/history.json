@@ -1,0 +1,185 @@
+{
+  "run": "frozen_joint_densenet201_seed0",
+  "args": {
+    "backbone": "densenet201",
+    "methods": [
+      "frozen_ncm",
+      "frozen_head",
+      "frozen_joint"
+    ],
+    "epochs": 30,
+    "lr": 0.001,
+    "memory": 2000,
+    "batch_size": 64,
+    "seed": 0,
+    "no_pretrained": false,
+    "device": null,
+    "run": "frozen_joint"
+  },
+  "options": {
+    "replay": false,
+    "kd": false,
+    "ewc": false,
+    "wa": false,
+    "joint": true,
+    "frozen": true
+  },
+  "tasks": [
+    [
+      0,
+      1
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      4,
+      5
+    ],
+    [
+      6,
+      7
+    ]
+  ],
+  "trained_as": [
+    [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ]
+  ],
+  "test_acc_matrix": [
+    [
+      53.80047505938242,
+      43.59861591695502,
+      65.70936243538196,
+      46.62921348314607
+    ]
+  ],
+  "after_task": [
+    {
+      "task": 0,
+      "seen": [
+        "AKIEC",
+        "BCC",
+        "BKL",
+        "DF",
+        "MEL",
+        "NV",
+        "SCC",
+        "VASC"
+      ],
+      "val_balanced_acc": 54.64720578113308,
+      "test_acc": 60.55118110236221,
+      "test_balanced_acc": 52.16386158383677,
+      "test_macro_f1": 43.565132320845166
+    }
+  ],
+  "final": {
+    "avg_acc": 52.43441672371637,
+    "avg_forgetting": null,
+    "forgetting_per_task": [],
+    "test_acc": 60.55118110236221,
+    "test_balanced_acc": 52.16386158383677,
+    "test_macro_f1": 43.565132320845166,
+    "recall_per_class": {
+      "AKIEC": 44.252873563218394,
+      "BCC": 56.287425149700596,
+      "BKL": 43.75,
+      "DF": 42.0,
+      "MEL": 55.027624309392266,
+      "NV": 69.46061311602638,
+      "SCC": 37.301587301587304,
+      "VASC": 69.23076923076923
+    },
+    "confusion_matrix": [
+      [
+        77,
+        31,
+        15,
+        5,
+        12,
+        3,
+        30,
+        1
+      ],
+      [
+        69,
+        376,
+        38,
+        19,
+        44,
+        33,
+        70,
+        19
+      ],
+      [
+        78,
+        41,
+        231,
+        20,
+        77,
+        32,
+        36,
+        13
+      ],
+      [
+        2,
+        12,
+        2,
+        21,
+        3,
+        4,
+        2,
+        4
+      ],
+      [
+        56,
+        41,
+        88,
+        18,
+        498,
+        179,
+        19,
+        6
+      ],
+      [
+        28,
+        105,
+        232,
+        75,
+        295,
+        1790,
+        12,
+        40
+      ],
+      [
+        18,
+        29,
+        15,
+        4,
+        9,
+        3,
+        47,
+        1
+      ],
+      [
+        0,
+        3,
+        4,
+        3,
+        3,
+        2,
+        1,
+        36
+      ]
+    ],
+    "total_minutes": 0.1
+  }
+}
